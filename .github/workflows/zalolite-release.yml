@@ -2,9 +2,10 @@ name: Zalolite Windows release
 
 # Builds the Windows installer and portable exe, then publishes a GitHub Release.
 # The in-app updater reads `releases/latest` of this repository.
+# Runs on every push to main; it only builds when Cargo.toml has a version with no release yet.
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -24,15 +25,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Resolve version
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ver = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
             Where-Object { $_.name -eq 'ctdozlite' } | Select-Object -ExpandProperty version
-          if ($env:GITHUB_REF -like 'refs/tags/v*') {
-            $tag = $env:GITHUB_REF_NAME.TrimStart('v')
-            if ($tag -ne $ver) { throw "Tag v$tag does not match Cargo.toml version $ver" }
-          }
           "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
+          gh release view "v$ver" --repo $env:GITHUB_REPOSITORY *> $null
+          $exists = ($LASTEXITCODE -eq 0)
+          $global:LASTEXITCODE = 0
+          "EXISTS=$exists" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Build binary & installer
+        if: env.EXISTS != 'True'
         shell: pwsh
         run: |
           cargo build --release --locked --bin ctdozlite
@@ -44,10 +48,11 @@ jobs:
             "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
           } | Out-File -Encoding ascii dist\SHA256SUMS.txt
       - name: Publish release
+        if: env.EXISTS != 'True'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "v$($env:VERSION)"
           $notes = "Zalolite $tag (fork of ctdozlite).`n`nLần đầu: tải file **setup** để cài. Các lần sau app tự báo cập nhật."
-          gh release create $tag (Get-ChildItem dist\*.exe).FullName dist\SHA256SUMS.txt --title "Zalolite $tag" --notes $notes --latest
+          gh release create $tag (Get-ChildItem dist\*.exe).FullName dist\SHA256SUMS.txt --title "Zalolite $tag" --notes $notes --target $env:GITHUB_SHA --latest
