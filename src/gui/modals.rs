@@ -762,7 +762,7 @@ impl ZaloGuiApp {
                                             ui.label(
                                                 RichText::new(format!("{unread_cnt} chưa đọc"))
                                                     .size(10.5)
-                                                    .color(Color32::WHITE)
+                                                    .color(pal.primary_fg)
                                                     .strong(),
                                             );
                                         });
@@ -1218,7 +1218,7 @@ impl ZaloGuiApp {
                     let search_btn = egui::Button::new(
                         RichText::new("Tìm kiếm")
                             .size(12.8)
-                            .color(Color32::WHITE)
+                            .color(pal.primary_fg)
                             .strong(),
                     )
                     .fill(pal.primary)
@@ -1347,7 +1347,7 @@ impl ZaloGuiApp {
                                 let chat_btn = egui::Button::new(
                                     RichText::new("Nhắn tin ngay")
                                         .size(12.5)
-                                        .color(Color32::WHITE)
+                                        .color(pal.primary_fg)
                                         .strong(),
                                 )
                                 .fill(pal.primary)
@@ -3591,6 +3591,8 @@ impl ZaloGuiApp {
                                                     ui.horizontal_wrapped(|ui| {
                                                         ui.spacing_mut().item_spacing = Vec2::new(8.0, 6.0);
                                                         let swatches = [
+                                                            ("Miku", "#39C5BB", Color32::from_rgb(57, 197, 187)),
+                                                            ("Miku Pink", "#E12885", Color32::from_rgb(225, 40, 133)),
                                                             ("Zalo Blue", "#0068FF", Color32::from_rgb(0, 104, 255)),
                                                             ("Atom Blue", "#528BFF", Color32::from_rgb(82, 139, 255)),
                                                             ("Emerald", "#059669", Color32::from_rgb(5, 150, 105)),
@@ -5729,7 +5731,7 @@ impl ZaloGuiApp {
                                     "🕒 Đặt lịch"
                                 })
                                 .size(12.5)
-                                .color(Color32::WHITE)
+                                .color(pal.primary_fg)
                                 .strong(),
                             )
                             .fill(pal.primary)
@@ -6865,7 +6867,7 @@ impl ZaloGuiApp {
                                     let retry_btn = egui::Button::new(
                                         RichText::new(format!("{} Gọi lại", lucide::PHONE_CALL))
                                             .size(12.8)
-                                            .color(Color32::WHITE)
+                                            .color(pal.primary_fg)
                                             .strong(),
                                     )
                                     .fill(pal.primary)
@@ -7389,7 +7391,7 @@ impl ZaloGuiApp {
                                             egui::Align2::CENTER_CENTER,
                                             group_remotes.len().to_string(),
                                             FontId::proportional(9.5),
-                                            Color32::WHITE,
+                                            pal.primary_fg,
                                         );
                                         if mem_resp
                                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -7603,7 +7605,7 @@ impl ZaloGuiApp {
                                             let btn = egui::Button::new(
                                                 RichText::new("Mời gọi")
                                                     .size(11.5)
-                                                    .color(Color32::WHITE),
+                                                    .color(pal.primary_fg),
                                             )
                                             .fill(pal.primary)
                                             .rounding(Rounding::same(5.0));
@@ -11070,7 +11072,7 @@ impl ZaloGuiApp {
                                 RichText::new(format!("{icon}  {title}"))
                                     .size(13.2)
                                     .color(if active {
-                                        Color32::WHITE
+                                        pal.primary_fg
                                     } else {
                                         pal.text_secondary
                                     })
@@ -11731,7 +11733,7 @@ impl ZaloGuiApp {
                             let all_b = egui::Button::new(
                                 RichText::new("Xem Nhật ký tất cả mọi người")
                                     .size(12.5)
-                                    .color(Color32::WHITE)
+                                    .color(pal.primary_fg)
                                     .strong(),
                             )
                             .fill(pal.primary)

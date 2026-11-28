@@ -1316,7 +1316,7 @@ impl ZaloGuiApp {
                                     let btn = egui::Button::new(
                                         RichText::new("Tìm SĐT")
                                             .size(11.5)
-                                            .color(Color32::WHITE)
+                                            .color(pal.primary_fg)
                                             .strong(),
                                     )
                                     .fill(pal.primary)
@@ -3146,7 +3146,7 @@ impl ZaloGuiApp {
                                                     egui::Button::new(
                                                         RichText::new("Lưu")
                                                             .size(11.0)
-                                                            .color(Color32::WHITE),
+                                                            .color(pal.primary_fg),
                                                     )
                                                     .fill(pal.primary)
                                                     .rounding(Rounding::same(6.0)),
@@ -10520,7 +10520,7 @@ impl ZaloGuiApp {
                                             egui::Align2::CENTER_CENTER,
                                             "@",
                                             FontId::proportional(12.0),
-                                            Color32::WHITE,
+                                            pal.primary_fg,
                                         );
                                     } else {
                                         paint_user_avatar(
@@ -10789,7 +10789,7 @@ impl ZaloGuiApp {
                                         egui::Button::new(
                                             RichText::new(jump_label)
                                                 .size(12.0)
-                                                .color(Color32::WHITE),
+                                                .color(pal.primary_fg),
                                         )
                                         .fill(pal.primary)
                                         .rounding(Rounding::same(6.0)),

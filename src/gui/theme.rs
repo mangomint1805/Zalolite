@@ -58,38 +58,39 @@ pub(crate) fn contrast_ratio(c1: Color32, c2: Color32) -> f32 {
 
 impl ThemePalette {
     pub(super) fn dark() -> Self {
-        // Atom One Dark + WCAG 2.1 AA compliant contrast tokens (>= 4.5:1)
+        // Zalolite "AMOLED Miku": pure-black surfaces (Discord AMOLED style) with
+        // Hatsune Miku teal (#39C5BB) as the primary accent and dark text on teal.
         Self {
             is_dark: true,
-            bg_app: Color32::from_rgb(34, 38, 43),          // #22262B
-            bg_sidebar: Color32::from_rgb(34, 38, 43),      // #22262B
-            bg_chat_canvas: Color32::from_rgb(29, 32, 37),  // #1D2025
-            bg_elevated: Color32::from_rgb(40, 45, 51),     // #282D33
-            bg_hover: Color32::from_rgb(46, 51, 58),        // #2E333A
-            bg_selected: Color32::from_rgb(31, 52, 77),     // #1F344D
-            bg_input: Color32::from_rgb(26, 29, 34),        // #1A1D22 (darker than bg_elevated)
-            bg_input_track: Color32::from_rgb(31, 35, 41),  // #1F2329 segmented track
-            border: Color32::from_rgb(55, 61, 69),          // #373D45
-            text_primary: Color32::from_rgb(230, 233, 238), // #E6E9EE
-            text_secondary: Color32::from_rgb(170, 178, 190), // #AAB2BE
-            text_muted: Color32::from_rgb(142, 150, 164),   // #8E96A4 (4.66-5.48:1)
-            primary: Color32::from_rgb(37, 99, 235),        // #2563EB (5.17:1 with white)
-            primary_hover: Color32::from_rgb(96, 165, 250), // #60A5FA (4.99-5.51:1 on dark)
-            accent_online: Color32::from_rgb(74, 222, 128), // #4ADE80 (7.96-9.37:1 on dark)
-            danger: Color32::from_rgb(220, 38, 38),         // #DC2626 (4.83:1 with white)
-            danger_text: Color32::from_rgb(248, 113, 113),  // #F87171 (5.02-5.91:1 on dark)
-            warning: Color32::from_rgb(251, 191, 36),       // #FBBF24 (8.31-9.79:1 on dark)
-            reaction_star: Color32::from_rgb(251, 191, 36), // #FBBF24
-            code_bg: Color32::from_rgb(22, 25, 29),         // #16191D
-            link_text: Color32::from_rgb(96, 165, 250),     // #60A5FA
-            primary_fg: Color32::WHITE,
-            bubble_out_bg: Color32::from_rgb(31, 52, 77),     // #1F344D
-            bubble_out_text: Color32::from_rgb(235, 240, 246), // #EBF0F6
-            bubble_out_meta: Color32::from_rgb(157, 178, 204), // #9DB2CC (5.84:1)
-            bubble_in_bg: Color32::from_rgb(40, 45, 51),      // #282D33
-            bubble_in_border: Color32::from_rgb(55, 61, 69),  // #373D45
-            bubble_in_text: Color32::from_rgb(230, 233, 238), // #E6E9EE
-            bubble_in_meta: Color32::from_rgb(150, 159, 174), // #969FAE (5.20:1)
+            bg_app: Color32::from_rgb(0, 0, 0),              // #000000
+            bg_sidebar: Color32::from_rgb(0, 0, 0),          // #000000
+            bg_chat_canvas: Color32::from_rgb(0, 0, 0),      // #000000
+            bg_elevated: Color32::from_rgb(17, 18, 20),      // #111214
+            bg_hover: Color32::from_rgb(26, 28, 31),         // #1A1C1F
+            bg_selected: Color32::from_rgb(10, 46, 43),      // #0A2E2B teal tint
+            bg_input: Color32::from_rgb(12, 13, 14),         // #0C0D0E
+            bg_input_track: Color32::from_rgb(16, 17, 19),   // #101113 segmented track
+            border: Color32::from_rgb(36, 39, 42),           // #24272A
+            text_primary: Color32::from_rgb(232, 240, 239),  // #E8F0EF
+            text_secondary: Color32::from_rgb(172, 186, 185), // #ACBAB9
+            text_muted: Color32::from_rgb(138, 152, 151),    // #8A9897
+            primary: Color32::from_rgb(57, 197, 187),        // #39C5BB Miku teal
+            primary_hover: Color32::from_rgb(110, 221, 212), // #6EDDD4
+            accent_online: Color32::from_rgb(74, 222, 128),  // #4ADE80
+            danger: Color32::from_rgb(220, 38, 38),          // #DC2626
+            danger_text: Color32::from_rgb(248, 113, 113),   // #F87171
+            warning: Color32::from_rgb(251, 191, 36),        // #FBBF24
+            reaction_star: Color32::from_rgb(255, 105, 180), // #FF69B4 Miku pink
+            code_bg: Color32::from_rgb(12, 13, 14),          // #0C0D0E
+            link_text: Color32::from_rgb(94, 220, 210),      // #5EDCD2
+            primary_fg: Color32::from_rgb(2, 28, 26),        // #021C1A dark text on teal
+            bubble_out_bg: Color32::from_rgb(12, 61, 57),    // #0C3D39 deep teal
+            bubble_out_text: Color32::from_rgb(232, 252, 249), // #E8FCF9
+            bubble_out_meta: Color32::from_rgb(150, 214, 207), // #96D6CF
+            bubble_in_bg: Color32::from_rgb(20, 21, 23),     // #141517
+            bubble_in_border: Color32::from_rgb(36, 39, 42), // #24272A
+            bubble_in_text: Color32::from_rgb(232, 240, 239), // #E8F0EF
+            bubble_in_meta: Color32::from_rgb(150, 160, 162), // #96A0A2
         }
     }
 

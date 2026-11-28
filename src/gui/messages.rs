@@ -339,7 +339,7 @@ pub(super) fn render_call_card_widget(
         let call_btn = egui::Button::new(
             RichText::new(btn_label)
                 .size(12.5)
-                .color(Color32::WHITE)
+                .color(pal.primary_fg)
                 .strong(),
         )
         .fill(pal.primary)
@@ -3475,7 +3475,7 @@ fn render_image_file_card(
                             egui::Button::new(
                                 RichText::new("Mở")
                                     .size(12.0)
-                                    .color(Color32::WHITE)
+                                    .color(pal.primary_fg)
                                     .strong(),
                             )
                             .fill(pal.primary)
@@ -4011,7 +4011,7 @@ fn render_doc_card(
                 egui::Button::new(
                     RichText::new("Mở")
                         .size(12.0)
-                        .color(Color32::WHITE)
+                        .color(pal.primary_fg)
                         .strong(),
                 )
                 .fill(primary_btn_fill)
