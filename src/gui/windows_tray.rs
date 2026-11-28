@@ -141,7 +141,7 @@ impl Tray {
             let hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 CLASS,
-                w!("ctdozlite"),
+                w!("Zalolite"),
                 WS_POPUP,
                 0,
                 0,
@@ -197,7 +197,7 @@ impl Tray {
         data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
         data.hIcon = self.icon;
         data.uCallbackMessage = TRAY_MESSAGE;
-        data.szTip = wide_text("ctdozlite");
+        data.szTip = wide_text("Zalolite");
         data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         // SAFETY: The callback window is live, and data is initialized for both calls.
         unsafe {
@@ -214,7 +214,7 @@ impl Tray {
     pub(super) fn notify(&self, body: &str) -> bool {
         let mut data = icon_data(self.hwnd);
         data.uFlags = NIF_INFO;
-        data.szInfoTitle = wide_text("ctdozlite");
+        data.szInfoTitle = wide_text("Zalolite");
         data.szInfo = wide_text(body);
         data.dwInfoFlags = NIIF_INFO | NIIF_RESPECT_QUIET_TIME | NIIF_NOSOUND;
         // SAFETY: The window still owns this icon and data lives through the call.

@@ -2452,9 +2452,9 @@ impl ZaloGuiApp {
                     if self.unread_counts.remove(&tid).is_some() {
                         let total_unread: usize = self.unread_counts.values().sum();
                         let title = if total_unread > 0 {
-                            format!("({total_unread}) ctdozlite")
+                            format!("({total_unread}) Zalolite")
                         } else {
-                            "ctdozlite".to_string()
+                            "Zalolite".to_string()
                         };
                         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                     }
@@ -2580,9 +2580,9 @@ impl ZaloGuiApp {
                             }
                             let total_unread: usize = self.unread_counts.values().sum();
                             let title = if total_unread > 0 {
-                                format!("({total_unread}) ctdozlite")
+                                format!("({total_unread}) Zalolite")
                             } else {
-                                "ctdozlite".to_string()
+                                "Zalolite".to_string()
                             };
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                             if let Some(tx) = WORKER_TX.get() {
@@ -6865,6 +6865,12 @@ impl ZaloGuiApp {
                         }
                     }
 
+                    // While the @mention popover is open, lock Tab on the composer so egui does not
+                    // move focus, and consume Tab before TextEdit inserts `\t` (Zalo PC: type @name, Tab).
+                    let mention_popup_open = !mention_candidates.is_empty();
+                    let mention_tab_pressed = mention_popup_open
+                        && ui.memory(|m| m.has_focus(composer_id))
+                        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab));
                     let contextual_stickers = if posting_restricted { Vec::new() } else { self.resolve_contextual_sticker_suggestions(ctx) };
                     let composer_link_preview = if posting_restricted {
                         None
@@ -8841,6 +8847,7 @@ impl ZaloGuiApp {
                                                 ui.add(
                                                     egui::TextEdit::multiline(&mut self.input_message)
                                                         .id(composer_id)
+                                                        .lock_focus(mention_popup_open)
                                                         .desired_rows(1)
                                                         .frame(false)
                                                         .hint_text(hint_str)
@@ -8869,6 +8876,7 @@ impl ZaloGuiApp {
                                                                         &mut self.input_message,
                                                                     )
                                                                     .id(composer_id)
+                                                                    .lock_focus(mention_popup_open)
                                                                     .desired_rows(vis_lines)
                                                                     .frame(false)
                                                                     .hint_text(hint_str)
@@ -9062,7 +9070,7 @@ impl ZaloGuiApp {
                                             if let Some((_, ref q)) = active_mention_info {
                                                 self.dismissed_mention_suggest_for = q.clone();
                                             }
-                                        } else if ui.input(|i| i.key_pressed(Key::Tab))
+                                        } else if mention_tab_pressed
                                             || (send_via_enter
                                                 && !is_ime_busy
                                                 && (response.has_focus() || response.lost_focus()))

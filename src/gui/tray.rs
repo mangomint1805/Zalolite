@@ -115,11 +115,11 @@ impl AppTray {
 
 impl ksni::Tray for AppTray {
     fn id(&self) -> String {
-        "ctdozlite".into()
+        "Zalolite".into()
     }
 
     fn title(&self) -> String {
-        "ctdozlite".into()
+        "Zalolite".into()
     }
 
     fn category(&self) -> ksni::Category {
@@ -141,7 +141,7 @@ impl ksni::Tray for AppTray {
             "Không có tin nhắn mới".into()
         };
         ksni::ToolTip {
-            title: "ctdozlite".into(),
+            title: "Zalolite".into(),
             description,
             ..Default::default()
         }

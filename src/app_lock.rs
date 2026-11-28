@@ -437,7 +437,7 @@ pub fn mask_notification_content(
             1 => "Bạn có 1 tin nhắn mới".to_string(),
             count => format!("Bạn có {count} tin nhắn mới"),
         };
-        ("ctdozlite".to_string(), masked_body)
+        ("Zalolite".to_string(), masked_body)
     } else {
         (title.to_string(), body.to_string())
     }

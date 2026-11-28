@@ -4494,7 +4494,7 @@ impl ZaloGuiApp {
                                                         ui.vertical(|ui| {
                                                             ui.horizontal(|ui| {
                                                                 ui.label(
-                                                                    RichText::new("ctdozlite")
+                                                                    RichText::new("Zalolite")
                                                                         .size(15.0)
                                                                         .color(pal.text_primary)
                                                                         .strong(),
