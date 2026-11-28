@@ -80,7 +80,15 @@ impl ParkedWindow {
                     "Windows did not apply the tray window style",
                 ));
             }
-            ShowWindow(self.hwnd, SW_SHOWMINNOACTIVE);
+            // A minimized WS_EX_TOOLWINDOW has no taskbar button, so Windows draws it as a
+            // small title-bar stub near the desktop corner. Park the stub off-screen instead.
+            let mut parked = self.placement;
+            parked.flags |= WPF_SETMINPOSITION;
+            parked.ptMinPosition = windows_sys::Win32::Foundation::POINT { x: -32000, y: -32000 };
+            parked.showCmd = SW_SHOWMINNOACTIVE as u32;
+            if SetWindowPlacement(self.hwnd, &parked) == 0 {
+                ShowWindow(self.hwnd, SW_SHOWMINNOACTIVE);
+            }
             if IsIconic(self.hwnd) == 0 || IsWindowVisible(self.hwnd) == 0 {
                 self.restore();
                 return Err(io::Error::other("Windows did not minimize the tray window"));
