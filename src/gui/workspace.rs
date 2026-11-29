@@ -795,7 +795,7 @@ impl ZaloGuiApp {
                             let mut active_search_chips: Vec<String> = Vec::new();
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
-                                let search_box_w = (avail_row_w - 72.0).max(96.0);
+                                let search_box_w = (avail_row_w - 110.0).max(96.0);
                                 let has_q = !self.search_query.is_empty();
                                 let (sbox_rect, _) = ui.allocate_exact_size(
                                     Vec2::new(search_box_w, 32.0),
@@ -991,6 +991,28 @@ impl ZaloGuiApp {
                                         self.phone_modal_input =
                                             self.search_query.trim().to_string();
                                     }
+                                }
+
+                                // Create Group Button
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            RichText::new(lucide::USERS).size(15.0).color(pal.text_secondary),
+                                        )
+                                        .fill(pal.bg_input)
+                                        .stroke(Stroke::new(1.0_f32, pal.border))
+                                        .rounding(Rounding::same(8.0))
+                                        .min_size(Vec2::new(32.0, 32.0)),
+                                    )
+                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                    .on_hover_text("Tạo nhóm")
+                                    .clicked()
+                                {
+                                    self.group_admin_ui = super::group_admin::GroupAdminUi::Create {
+                                        name: String::new(),
+                                        query: String::new(),
+                                        selected: Default::default(),
+                                    };
                                 }
 
                                 // Collapse Sidebar to Icon Rail Button (`«`)
@@ -1540,6 +1562,8 @@ impl ZaloGuiApp {
                     OpenSchedule(usize),
                     DeleteConv(usize, String, String, bool, String),
                     LeaveGroup(usize, String, String),
+                    GroupDialog(super::group_admin::GroupAdminUi),
+                    GroupLink(String, String),
                     ReportConv(String),
                     /// Gán/bỏ thread vào Chat Folder (WaveA3).
                     AssignFolder(String, String, bool),
@@ -2301,6 +2325,39 @@ impl ZaloGuiApp {
                                 }
 
                                 if tgroup_cl {
+                                    let menu_btn = |ui: &mut egui::Ui, text: &str, color: Color32| {
+                                        ui.add(
+                                            egui::Button::new(RichText::new(text).size(13.5).color(color))
+                                                .frame(false)
+                                                .min_size(Vec2::new(195.0, 28.0)),
+                                        )
+                                        .clicked()
+                                    };
+                                    if menu_btn(ui, "Đổi tên nhóm", pal.text_primary) {
+                                        pending_ctx_action = Some(ThreadCtxAction::GroupDialog(
+                                            super::group_admin::GroupAdminUi::Rename {
+                                                group_id: tid_cl.clone(),
+                                                name: tname_cl.clone(),
+                                            },
+                                        ));
+                                        ui.close_menu();
+                                    }
+                                    if menu_btn(ui, "Link tham gia nhóm", pal.text_primary) {
+                                        pending_ctx_action = Some(ThreadCtxAction::GroupLink(
+                                            tid_cl.clone(),
+                                            tname_cl.clone(),
+                                        ));
+                                        ui.close_menu();
+                                    }
+                                    if menu_btn(ui, "Giải tán nhóm", pal.danger) {
+                                        pending_ctx_action = Some(ThreadCtxAction::GroupDialog(
+                                            super::group_admin::GroupAdminUi::ConfirmDisperse {
+                                                group_id: tid_cl.clone(),
+                                                group_name: tname_cl.clone(),
+                                            },
+                                        ));
+                                        ui.close_menu();
+                                    }
                                     if ui
                                         .add(
                                             egui::Button::new(
@@ -2687,6 +2744,12 @@ impl ZaloGuiApp {
                             self.pending_delete_thread =
                                 Some((idx, tid, tname, is_group, last_msg_id));
                         }
+                        ThreadCtxAction::GroupDialog(dlg) => {
+                            self.group_admin_ui = dlg;
+                        }
+                        ThreadCtxAction::GroupLink(tid, tname) => {
+                            self.open_group_link_dialog(tid, tname);
+                        }
                         ThreadCtxAction::LeaveGroup(idx, tid, tname) => {
                             self.pending_leave_group = Some((idx, tid, tname));
                         }
@@ -2713,6 +2776,7 @@ impl ZaloGuiApp {
 
         // 3. COLLAPSIBLE RIGHT CONVERSATION INFO DRAWER (Panel >= 880px, Animated Overlay < 880px)
         let mut open_chat_member: Option<crate::chat::SidebarMember> = None;
+        let mut kick_member: Option<(String, String, String)> = None;
         let mut view_profile_member: Option<String> = None;
         if is_compact_w && self.info_drawer_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.info_drawer_open = false;
@@ -3597,6 +3661,9 @@ impl ZaloGuiApp {
                                         .map(|t| t.presentation.members.clone())
                                 })
                                 .unwrap_or_default();
+                            let i_am_group_admin = group_members
+                                .iter()
+                                .any(|m| m.id == self.user_uin && (m.role == "creator" || m.role == "admin"));
                             let is_fetching = self.fetching_group_members.contains(d_id);
                             let sec_mem_id = Id::new(("drw_sec_members", d_id.as_str()));
                             let mut sec_mem_open: bool =
@@ -3786,6 +3853,30 @@ impl ZaloGuiApp {
                                                         ui.with_layout(
                                                             Layout::right_to_left(Align::Center),
                                                             |ui| {
+                                                                if i_am_group_admin
+                                                                    && m.role != "creator"
+                                                                    && m.id != self.user_uin
+                                                                {
+                                                                    let kick_btn = ui
+                                                                        .add(
+                                                                            egui::Button::new(
+                                                                                RichText::new(lucide::TRASH_2)
+                                                                                    .size(11.0)
+                                                                                    .color(pal.danger_text),
+                                                                            )
+                                                                            .fill(Color32::TRANSPARENT)
+                                                                            .frame(false),
+                                                                        )
+                                                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                                                        .on_hover_text("Xóa khỏi nhóm");
+                                                                    if kick_btn.clicked() {
+                                                                        kick_member = Some((
+                                                                            d_id.clone(),
+                                                                            m.id.clone(),
+                                                                            m.name.clone(),
+                                                                        ));
+                                                                    }
+                                                                }
                                                                 let chat_btn = ui
                                                                     .add(
                                                                         egui::Button::new(
@@ -5565,6 +5656,13 @@ impl ZaloGuiApp {
             }
         }
 
+        if let Some((group_id, member_id, member_name)) = kick_member {
+            self.group_admin_ui = super::group_admin::GroupAdminUi::ConfirmKick {
+                group_id,
+                member_id,
+                member_name,
+            };
+        }
         if let Some(m) = open_chat_member {
             if let Some(idx) = self.threads.iter().position(|t| t.id == m.id) {
                 self.selected_thread_index = idx;
@@ -9451,6 +9549,7 @@ impl ZaloGuiApp {
             }
         }
 
+        self.render_group_admin_dialogs(ctx, pal);
         if let Some((del_idx, del_tid, del_name)) = self.pending_leave_group.clone() {
             let mut close_confirm = false;
             let mut confirmed_leave = false;

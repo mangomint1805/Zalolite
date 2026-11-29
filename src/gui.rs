@@ -24,6 +24,7 @@ use crate::session::Session;
 mod app_lock_ui;
 pub(crate) mod attachments;
 mod color_emoji;
+mod group_admin;
 pub(crate) mod messages;
 mod modals;
 mod poll_card;
@@ -1036,6 +1037,11 @@ pub enum GuiEvent {
     /// Script per-thread chạy xong → toast output (worker tick / on_message / chạy thử).
     ScriptToast { thread_id: String, message: String },
     /// Kết quả rời nhóm gửi từ worker thread
+    /// A create/rename/kick/disband/link request finished.
+    GroupAdminDone {
+        op: group_admin::GroupAdminOp,
+        result: Result<Option<String>, String>,
+    },
     GroupLeft {
         group_id: String,
         success: bool,
@@ -2004,6 +2010,8 @@ pub struct ZaloGuiApp {
     friend_status_map: HashMap<String, crate::chat::FriendshipStatus>,
     checking_friend_status: HashSet<String>,
     group_members_map: HashMap<String, Vec<crate::chat::SidebarMember>>,
+    group_admin_ui: group_admin::GroupAdminUi,
+    group_links: HashMap<String, group_admin::GroupLinkState>,
     fetching_group_members: HashSet<String>,
     group_member_search: String,
     /// Group Workspace: ghi chú đang sửa theo thread (thread_id → text).
@@ -2423,6 +2431,8 @@ impl ZaloGuiApp {
             friend_status_map: HashMap::new(),
             checking_friend_status: HashSet::new(),
             group_members_map: HashMap::new(),
+            group_admin_ui: group_admin::GroupAdminUi::Closed,
+            group_links: HashMap::new(),
             fetching_group_members: HashSet::new(),
             group_member_search: String::new(),
             group_note_drafts: HashMap::new(),
@@ -5291,6 +5301,9 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::ScriptToast { message, .. } => {
                     self.show_toast(self.mask_toast_if_locked("Thông báo mới", message));
+                }
+                GuiEvent::GroupAdminDone { op, result } => {
+                    self.on_group_admin_done(op, result);
                 }
                 GuiEvent::GroupLeft { group_id: _, success, error } => {
                     if success {

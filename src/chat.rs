@@ -12045,3 +12045,157 @@ pub async fn leave_group(s: &Session, grid: &str, silent: bool) -> Result<Value>
     }
     Ok(resp)
 }
+
+/// Strip conversation prefixes from a group ID (`g123`, `group_123`, `g_123` -> `123`).
+fn bare_group_id(grid: &str) -> Result<String> {
+    let clean = grid
+        .trim()
+        .trim_start_matches("g_")
+        .trim_start_matches("group_")
+        .trim_start_matches('g')
+        .trim();
+    if clean.is_empty() || !clean.bytes().all(|b| b.is_ascii_digit()) {
+        anyhow::bail!("group ID không hợp lệ");
+    }
+    Ok(clean.to_string())
+}
+
+/// Decrypt a group-control response and turn a non-zero `error_code` into an error.
+async fn checked_group_response(s: &Session, resp: Value, fallback: &str) -> Result<Value> {
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            let msg = resp
+                .get("error_message")
+                .and_then(Value::as_str)
+                .filter(|m| !m.trim().is_empty())
+                .unwrap_or(fallback);
+            anyhow::bail!("{msg} (mã {code})");
+        }
+    }
+    Ok(resp)
+}
+
+/// POST `{group}/api/group/<path>` with AES `params`, as Zalo PC's group controls do.
+async fn post_group_action(s: &Session, path: &str, body: &Value, fallback: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let params = s.encoded_params(body)?;
+    let url = format!("{}/api/group/{path}?{}", s.domains.group, s.common_params());
+    let resp = s.post_form(&url, format!("params={params}")).await?;
+    checked_group_response(s, resp, fallback).await
+}
+
+/// GET `{group}/api/group/<path>?<common>&params=...`.
+async fn get_group_action(s: &Session, path: &str, body: &Value, fallback: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let params = s.encoded_params(body)?;
+    let url = format!(
+        "{}/api/group/{path}?{}&params={params}",
+        s.domains.group,
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    checked_group_response(s, resp, fallback).await
+}
+
+/// Create a group (`createGroupV2` @ `compact-app-pc.js`, cmd `12443`). `members` are user IDs
+/// other than the signed-in user. Returns the new group ID (without the `g` prefix).
+pub async fn create_group(s: &Session, name: &str, members: &[String]) -> Result<String> {
+    if members.is_empty() {
+        anyhow::bail!("Cần chọn ít nhất 1 thành viên");
+    }
+    let name = name.trim();
+    let body = json!({
+        "clientId": crate::login::unix_now() as i64 * 1000,
+        "gname": name,
+        "gdesc": Value::Null,
+        "members": members,
+        // MEMBERS_TRACKING_SOURCE.friend
+        "memberTypes": vec![-1; members.len()],
+        "nameChanged": if name.is_empty() { 0 } else { 1 },
+        "createLink": 1,
+        "clientLang": "vi",
+        "imei": s.imei,
+        // Group type NORMAL
+        "groupType": 1,
+    });
+    let resp = get_group_action(s, "create/v2", &body, "Không tạo được nhóm").await?;
+    let data = resp.get("data").unwrap_or(&resp);
+    let data = match data.as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()) {
+        Some(v) => v,
+        None => data.clone(),
+    };
+    data.get("groupId")
+        .and_then(|v| v.as_str().map(str::to_string).or_else(|| v.as_u64().map(|n| n.to_string())))
+        .ok_or_else(|| anyhow::anyhow!("Zalo không trả về mã nhóm mới"))
+}
+
+/// Rename a group (`updateGroupName`, cmd `11188`).
+pub async fn rename_group(s: &Session, grid: &str, name: &str) -> Result<Value> {
+    let name = name.trim();
+    if name.is_empty() {
+        anyhow::bail!("Tên nhóm không được để trống");
+    }
+    let body = json!({ "grid": bare_group_id(grid)?, "gname": name, "imei": s.imei });
+    post_group_action(s, "updateinfo", &body, "Không đổi được tên nhóm").await
+}
+
+/// Remove members from a group (`removeMember` -> `/api/group/kickout`, cmd `11187`).
+pub async fn remove_group_members(s: &Session, grid: &str, members: &[String]) -> Result<Value> {
+    if members.is_empty() {
+        anyhow::bail!("Chưa chọn thành viên");
+    }
+    let body = json!({ "grid": bare_group_id(grid)?, "members": members, "imei": s.imei });
+    post_group_action(s, "kickout", &body, "Không xóa được thành viên").await
+}
+
+/// Disband a group; owner only (`disperseGroup`, cmd `11832`).
+pub async fn disperse_group(s: &Session, grid: &str) -> Result<Value> {
+    let body = json!({ "imei": s.imei, "grid": bare_group_id(grid)? });
+    post_group_action(s, "disperse", &body, "Không giải tán được nhóm").await
+}
+
+/// Group invite link actions (`getGroupLinkDetail` / `renewGroupLink` / `disableGroupLink`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupLinkAction {
+    Detail,
+    Renew,
+    Disable,
+}
+
+/// Run a group-link action and return the current link (`None` when disabled).
+pub async fn group_link(s: &Session, grid: &str, action: GroupLinkAction) -> Result<Option<String>> {
+    let grid = bare_group_id(grid)?;
+    let (path, body) = match action {
+        GroupLinkAction::Detail => ("link/detail", json!({ "grid": grid, "imei": s.imei })),
+        GroupLinkAction::Renew => ("link/new", json!({ "grid": grid, "imei": s.imei })),
+        GroupLinkAction::Disable => ("link/disable", json!({ "grid": grid })),
+    };
+    let resp = get_group_action(s, path, &body, "Không lấy được link nhóm").await?;
+    if action == GroupLinkAction::Disable {
+        return Ok(None);
+    }
+    Ok(group_link_from_response(&resp))
+}
+
+/// Pull `link` out of a group-link response (`data` may be a JSON string).
+pub fn group_link_from_response(resp: &Value) -> Option<String> {
+    let data = resp.get("data").unwrap_or(resp);
+    let parsed;
+    let data = match data.as_str() {
+        Some(t) => {
+            parsed = serde_json::from_str::<Value>(t).ok()?;
+            &parsed
+        }
+        None => data,
+    };
+    let enabled = data.get("enabled").and_then(Value::as_i64).unwrap_or(1);
+    data.get("link")
+        .and_then(Value::as_str)
+        .filter(|l| enabled != 0 && l.starts_with("http"))
+        .map(str::to_string)
+}

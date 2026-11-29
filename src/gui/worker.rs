@@ -609,6 +609,8 @@ pub enum WorkerCmd {
         last_cli_msg_id: String,
     },
     /// Rời nhóm Zalo (endpoint `/api/group/leave`, cmd 11189)
+    /// Create or manage a group (see `group_admin`).
+    GroupAdmin(super::group_admin::GroupAdminOp),
     LeaveGroup {
         group_id: String,
         silent: bool,
@@ -2394,6 +2396,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     &last_cli_msg_id,
                                 )
                                 .await;
+                            });
+                        }
+                        WorkerCmd::GroupAdmin(op) => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let egui_ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let result = super::group_admin::run_group_admin_op(&s, &op)
+                                    .await
+                                    .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::GroupAdminDone { op, result });
+                                egui_ctx_clone.request_repaint();
                             });
                         }
                         WorkerCmd::LeaveGroup { group_id, silent } => {
