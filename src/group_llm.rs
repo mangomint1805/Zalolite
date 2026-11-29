@@ -137,8 +137,7 @@ pub fn build_group_context(
             });
         }
         // Tin khớp: duyệt từ mới nhất về cũ, mỗi keyword tối đa 10 tin.
-        let mut per_kw: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
+        let mut per_kw: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
         for (_, _, sender, text, time) in with_ts.iter().rev() {
             if tracked.len() >= 30 {
                 break;

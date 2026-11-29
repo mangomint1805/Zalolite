@@ -60,10 +60,7 @@ pub fn match_new_messages(
 
 /// So khớp thuần (không chạm DB): `keywords` là (gốc, thường hoá), `fresh` là tin mới.
 /// Tách riêng để test hermetic, không đụng CWD/HOME toàn cục.
-pub fn match_keywords(
-    keywords: &[(String, String)],
-    fresh: &[&ChatMessage],
-) -> Vec<WatchHit> {
+pub fn match_keywords(keywords: &[(String, String)], fresh: &[&ChatMessage]) -> Vec<WatchHit> {
     let mut hits = Vec::new();
     for m in fresh {
         let hay = m.text.to_lowercase();

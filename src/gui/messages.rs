@@ -58,7 +58,13 @@ pub(super) fn render_sticker_widget(
         format!("https://api.zaloapp.com/api/emoticon/sticker/webpc?eid={sid}&size=130")
     };
 
-    crate::gui::queue_sticker_fetch(sticker_textures, loading_stickers, failed_stickers, key.clone(), url);
+    crate::gui::queue_sticker_fetch(
+        sticker_textures,
+        loading_stickers,
+        failed_stickers,
+        key.clone(),
+        url,
+    );
 
     if let Some(tex) = sticker_textures.get(&key) {
         crate::gui::mark_texture_used(&key);
@@ -86,12 +92,11 @@ pub(super) fn extract_call_card_view(msg: &ChatMessage) -> Option<CallCardView> 
     let raw = strip_recall_prefix(msg.text.trim());
     let is_call_id = msg.id.starts_with("call_");
     let colon_secs = crate::history_sync::parse_colon_duration_secs(raw);
-    let is_legacy_call_bubble = msg.link_title.as_deref() == Some("sendBubbleMessage")
-        || (msg
-            .link_desc
-            .as_deref()
-            .is_some_and(|d| matches!(d.trim(), "Cuộc gọi" | "Cuộc gọi thoại" | "Cuộc gọi video"))
-            && (raw.is_empty() || colon_secs.is_some()));
+    let is_legacy_call_bubble =
+        msg.link_title.as_deref() == Some("sendBubbleMessage")
+            || (msg.link_desc.as_deref().is_some_and(|d| {
+                matches!(d.trim(), "Cuộc gọi" | "Cuộc gọi thoại" | "Cuộc gọi video")
+            }) && (raw.is_empty() || colon_secs.is_some()));
     let is_call_text = raw == "Cuộc gọi"
         || raw == "Cuộc gọi thoại"
         || raw == "Cuộc gọi video"
@@ -108,11 +113,7 @@ pub(super) fn extract_call_card_view(msg: &ChatMessage) -> Option<CallCardView> 
     }
 
     let lower = raw.to_lowercase();
-    let desc_lower = msg
-        .link_desc
-        .as_deref()
-        .unwrap_or_default()
-        .to_lowercase();
+    let desc_lower = msg.link_desc.as_deref().unwrap_or_default().to_lowercase();
     let is_video = lower.contains("video") || desc_lower.contains("video") || raw.starts_with("📹");
     let is_incoming = lower.contains("gọi đến")
         || lower.contains("gọi thoại đến")
@@ -160,9 +161,7 @@ pub(super) fn extract_call_card_view(msg: &ChatMessage) -> Option<CallCardView> 
     };
     let is_cancelled_by_caller = !is_incoming
         && is_missed_or_failed
-        && (raw == "Bạn đã hủy"
-            || raw.is_empty()
-            || raw_reason.as_deref() == Some("Bạn đã hủy"));
+        && (raw == "Bạn đã hủy" || raw.is_empty() || raw_reason.as_deref() == Some("Bạn đã hủy"));
     let is_missed_incoming = is_incoming
         && is_missed_or_failed
         && (raw == "Bạn bị nhỡ"
@@ -388,7 +387,10 @@ pub(super) fn open_external_url_with_monitor(
     // Chuẩn hoá link không scheme (www.x, x.com/abc) thay vì bỏ qua im lặng.
     let owned;
     let target = if is_local_file {
-        owned = trimmed.strip_prefix("file://").unwrap_or(trimmed).to_string();
+        owned = trimmed
+            .strip_prefix("file://")
+            .unwrap_or(trimmed)
+            .to_string();
         &owned
     } else if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
         trimmed
@@ -633,8 +635,8 @@ pub(super) fn finalize_clipboard_rgba_image(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
-    let path = crate::account_manager::ensure_media_cache_dir()
-        .join(format!("clipboard_{now_ms}.png"));
+    let path =
+        crate::account_manager::ensure_media_cache_dir().join(format!("clipboard_{now_ms}.png"));
     rgba.save(&path).ok()?;
 
     let thumb = if width > 240 || height > 240 {
@@ -1082,8 +1084,14 @@ fn strip_markdown_syntax_for_width(s: &str) -> String {
 /// Pure markdown helpers (không cần egui::Ui → test được bằng cargo test).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum MdBlock {
-    Code { lang: String, body: String },
-    Table { headers: Vec<String>, rows: Vec<Vec<String>> },
+    Code {
+        lang: String,
+        body: String,
+    },
+    Table {
+        headers: Vec<String>,
+        rows: Vec<Vec<String>>,
+    },
     Lines(Vec<String>),
 }
 
@@ -1109,7 +1117,10 @@ fn split_md_blocks(raw: &str) -> Vec<MdBlock> {
         if in_code {
             if t.trim_start().starts_with("```") {
                 in_code = false;
-                out.push(MdBlock::Code { lang: std::mem::take(&mut code_lang), body: code_body.join("\n") });
+                out.push(MdBlock::Code {
+                    lang: std::mem::take(&mut code_lang),
+                    body: code_body.join("\n"),
+                });
                 code_body.clear();
             } else {
                 code_body.push(line.to_string());
@@ -1124,7 +1135,8 @@ fn split_md_blocks(raw: &str) -> Vec<MdBlock> {
             i += 1;
             continue;
         }
-        if is_table_header(t) && i + 1 < lines.len() && is_table_separator(lines[i + 1].trim_end()) {
+        if is_table_header(t) && i + 1 < lines.len() && is_table_separator(lines[i + 1].trim_end())
+        {
             let headers = split_table_row(t);
             let mut rows: Vec<Vec<String>> = Vec::new();
             let mut j = i + 2;
@@ -1185,7 +1197,11 @@ fn is_table_separator(line: &str) -> bool {
 }
 
 fn split_table_row(line: &str) -> Vec<String> {
-    line.trim().trim_matches('|').split('|').map(|c| c.trim().to_string()).collect()
+    line.trim()
+        .trim_matches('|')
+        .split('|')
+        .map(|c| c.trim().to_string())
+        .collect()
 }
 
 /// Detect list số `1. ` (1-3 số, dấu chấm + space). Trả về (số, indent, nội dung).
@@ -1262,7 +1278,10 @@ fn find_next_italic_underscore(s: &str) -> Option<usize> {
     while let Some(rel) = s[offset..].find('_') {
         let idx = offset + rel;
         let is_double = s.get(idx..idx + 2) == Some("__");
-        let prev_alnum = s[..idx].chars().next_back().is_some_and(char::is_alphanumeric);
+        let prev_alnum = s[..idx]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric);
         if !is_double && !prev_alnum {
             return Some(idx);
         }
@@ -1293,7 +1312,10 @@ fn find_next_bare_url(s: &str) -> Option<usize> {
         let mut offset = 0;
         while let Some(rel) = s[offset..].find(scheme) {
             let idx = offset + rel;
-            let prev_alnum = s[..idx].chars().next_back().is_some_and(char::is_alphanumeric);
+            let prev_alnum = s[..idx]
+                .chars()
+                .next_back()
+                .is_some_and(char::is_alphanumeric);
             if !prev_alnum {
                 best = Some(best.map_or(idx, |b| b.min(idx)));
                 break;
@@ -1327,8 +1349,11 @@ fn mention_names(msg: &ChatMessage, text: &str) -> Option<Vec<String>> {
     };
     let utf16: Vec<u16> = text.encode_utf16().collect();
     let num = |v: Option<&serde_json::Value>| {
-        v.and_then(|v| v.as_u64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
-            .map(|n| n as usize)
+        v.and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+        .map(|n| n as usize)
     };
     let mut names: Vec<String> = list
         .iter()
@@ -1447,7 +1472,8 @@ pub fn parse_inline_md_runs(text: &str, zalo_bold: bool) -> Vec<InlineMdRun> {
                 || after.starts_with("Tat ca")
                 || after.starts_with("tat ca");
             if is_all {
-                let all_len = if after.starts_with("Tất cả") || after.starts_with("tất cả") {
+                let all_len = if after.starts_with("Tất cả") || after.starts_with("tất cả")
+                {
                     "Tất cả".len()
                 } else if after.starts_with("Tat ca") || after.starts_with("tat ca") {
                     6
@@ -1524,7 +1550,10 @@ pub fn parse_inline_md_runs(text: &str, zalo_bold: bool) -> Vec<InlineMdRun> {
             let candidate_name = after[..end_idx].trim_end();
             if max_words > 0
                 && !candidate_name.is_empty()
-                && candidate_name.chars().next().is_some_and(char::is_alphanumeric)
+                && candidate_name
+                    .chars()
+                    .next()
+                    .is_some_and(char::is_alphanumeric)
             {
                 let mention_len = 1 + candidate_name.len();
                 runs.push(InlineMdRun::Mention(rest[..mention_len].to_string()));
@@ -1825,7 +1854,9 @@ pub(super) fn render_chat_markdown_block_opts(
     for block in split_md_blocks(raw) {
         match block {
             MdBlock::Code { lang, body } => render_code_block(ui, &lang, &body, pal),
-            MdBlock::Table { headers, rows } => render_md_table(ui, &headers, &rows, text_col, pal, zalo_bold),
+            MdBlock::Table { headers, rows } => {
+                render_md_table(ui, &headers, &rows, text_col, pal, zalo_bold)
+            }
             MdBlock::Lines(lines) => {
                 for line in &lines {
                     let trimmed = line.trim_end();
@@ -1838,21 +1869,44 @@ pub(super) fn render_chat_markdown_block_opts(
                         render_markdown_inline_rich_opts(ui, h1, 17.0, text_col, pal, zalo_bold);
                     } else if let Some(quote) = t_start.strip_prefix("> ") {
                         ui.horizontal(|ui| {
-                            let (bar_r, _) = ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
-                            ui.painter().rect_filled(bar_r, Rounding::same(1.5), pal.primary_hover);
-                            render_markdown_inline_rich_opts(ui, quote, 13.8, text_col.linear_multiply(0.88), pal, zalo_bold);
+                            let (bar_r, _) =
+                                ui.allocate_exact_size(Vec2::new(3.0, 16.0), Sense::hover());
+                            ui.painter()
+                                .rect_filled(bar_r, Rounding::same(1.5), pal.primary_hover);
+                            render_markdown_inline_rich_opts(
+                                ui,
+                                quote,
+                                13.8,
+                                text_col.linear_multiply(0.88),
+                                pal,
+                                zalo_bold,
+                            );
                         });
                     } else if let Some((num, indent, body)) = parse_ordered_item(trimmed) {
                         ui.horizontal(|ui| {
                             ui.add_space(indent as f32 * 4.0);
                             ui.label(RichText::new(format!("{num}.")).size(14.0).color(text_col));
-                            render_markdown_inline_rich_opts(ui, &body, 14.0, text_col, pal, zalo_bold);
+                            render_markdown_inline_rich_opts(
+                                ui, &body, 14.0, text_col, pal, zalo_bold,
+                            );
                         });
-                    } else if let Some(bullet) = t_start.strip_prefix("- ").or_else(|| t_start.strip_prefix("* ")) {
+                    } else if let Some(bullet) = t_start
+                        .strip_prefix("- ")
+                        .or_else(|| t_start.strip_prefix("* "))
+                    {
                         let bullet_line = format!("• {bullet}");
-                        render_markdown_inline_rich_opts(ui, &bullet_line, 14.0, text_col, pal, zalo_bold);
+                        render_markdown_inline_rich_opts(
+                            ui,
+                            &bullet_line,
+                            14.0,
+                            text_col,
+                            pal,
+                            zalo_bold,
+                        );
                     } else {
-                        render_markdown_inline_rich_opts(ui, trimmed, 14.0, text_col, pal, zalo_bold);
+                        render_markdown_inline_rich_opts(
+                            ui, trimmed, 14.0, text_col, pal, zalo_bold,
+                        );
                     }
                 }
             }
@@ -1861,7 +1915,11 @@ pub(super) fn render_chat_markdown_block_opts(
 }
 
 fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalette) {
-    let title = if lang.is_empty() { "code".to_string() } else { lang.to_string() };
+    let title = if lang.is_empty() {
+        "code".to_string()
+    } else {
+        lang.to_string()
+    };
     egui::Frame::none()
         .fill(pal.bg_input)
         .stroke(Stroke::new(1.0_f32, pal.border))
@@ -1869,20 +1927,45 @@ fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalet
         .inner_margin(Margin::symmetric(10.0, 7.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).size(11.5).color(pal.text_muted).monospace());
+                ui.label(
+                    RichText::new(title)
+                        .size(11.5)
+                        .color(pal.text_muted)
+                        .monospace(),
+                );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.small_button("📋 Copy").on_hover_text("Sao chép code").clicked() {
+                    if ui
+                        .small_button("📋 Copy")
+                        .on_hover_text("Sao chép code")
+                        .clicked()
+                    {
                         ui.ctx().copy_text(body.to_string());
                     }
                 });
             });
             ui.add_space(2.0);
-            ui.add(egui::Label::new(RichText::new(body).font(FontId::monospace(12.6)).color(pal.primary_hover)).wrap());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(body)
+                        .font(FontId::monospace(12.6))
+                        .color(pal.primary_hover),
+                )
+                .wrap(),
+            );
         });
 }
 
-fn render_md_table(ui: &mut egui::Ui, headers: &[String], rows: &[Vec<String>], text_col: Color32, pal: &ThemePalette, zalo_bold: bool) {
-    let table_id = ui.next_auto_id().with(("md_table", headers.len(), rows.len()));
+fn render_md_table(
+    ui: &mut egui::Ui,
+    headers: &[String],
+    rows: &[Vec<String>],
+    text_col: Color32,
+    pal: &ThemePalette,
+    zalo_bold: bool,
+) {
+    let table_id = ui
+        .next_auto_id()
+        .with(("md_table", headers.len(), rows.len()));
     egui::Frame::none()
         .fill(pal.bg_input)
         .stroke(Stroke::new(1.0_f32, pal.border))
@@ -1940,15 +2023,16 @@ pub(crate) struct MdOptions {
 
 impl Default for MdOptions {
     fn default() -> Self {
-        Self { enabled: true, zalo_bold: true }
+        Self {
+            enabled: true,
+            zalo_bold: true,
+        }
     }
 }
 
 /// Compute a bounded width for the single-photo loading placeholder so it never exceeds `max_text_width`.
 fn photo_placeholder_width(max_text_width: f32) -> f32 {
-    max_text_width
-        .min(280.0)
-        .max(110.0_f32.min(max_text_width))
+    max_text_width.min(280.0).max(110.0_f32.min(max_text_width))
 }
 
 /// Resolve the short single-line status text painted inside an unloaded photo placeholder box.
@@ -1983,10 +2067,14 @@ pub(super) fn render_message_body(
     let trimmed_text = msg.text.trim();
     if trimmed_text == crate::chat::VANISH_EXPIRED_TEXT {
         ui.label(
-            RichText::new(format!("{} {}", lucide::BAN, crate::chat::VANISH_EXPIRED_TEXT))
-                .color(meta_col)
-                .italics()
-                .size(13.8),
+            RichText::new(format!(
+                "{} {}",
+                lucide::BAN,
+                crate::chat::VANISH_EXPIRED_TEXT
+            ))
+            .color(meta_col)
+            .italics()
+            .size(13.8),
         );
         return None;
     }
@@ -2188,8 +2276,7 @@ pub(super) fn render_message_body(
                             Color32::WHITE,
                         );
                     }
-                    if media_save_overlay(ui, resp.rect, Id::new(("photo_save", &msg.id, msg.ts)))
-                    {
+                    if media_save_overlay(ui, resp.rect, Id::new(("photo_save", &msg.id, msg.ts))) {
                         body_action = Some(BubbleAction::SaveMedia {
                             url: open_target.clone(),
                             file_name: title_label.clone(),
@@ -2290,8 +2377,7 @@ pub(super) fn render_message_body(
 
     // Compact structured cards for Location, Contact, Poll/Vote, and Album messages.
     let card_text = strip_recall_prefix(trimmed_text);
-    if msg.kind == crate::message_model::MessageKind::Location
-        || card_text.starts_with("[Vị trí]")
+    if msg.kind == crate::message_model::MessageKind::Location || card_text.starts_with("[Vị trí]")
     {
         egui::Frame::none()
             .fill(pal.bg_elevated)
@@ -2306,9 +2392,14 @@ pub(super) fn render_message_body(
                         .color(text_col)
                         .strong(),
                 );
-                let detail = card_text.strip_prefix("[Vị trí]").unwrap_or(card_text).trim();
+                let detail = card_text
+                    .strip_prefix("[Vị trí]")
+                    .unwrap_or(card_text)
+                    .trim();
                 if !detail.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(detail).size(12.2).color(meta_col)).wrap());
+                    ui.add(
+                        egui::Label::new(RichText::new(detail).size(12.2).color(meta_col)).wrap(),
+                    );
                 }
             });
         return None;
@@ -2334,7 +2425,9 @@ pub(super) fn render_message_body(
                     .unwrap_or(card_text)
                     .trim();
                 if !detail.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(detail).size(12.2).color(meta_col)).wrap());
+                    ui.add(
+                        egui::Label::new(RichText::new(detail).size(12.2).color(meta_col)).wrap(),
+                    );
                 }
             });
         return None;
@@ -2546,8 +2639,7 @@ pub(super) fn render_message_body(
 /// Returns true if `url` is a safe, externally openable HTTP(S) URL.
 pub(crate) fn is_openable_oa_url(url: &str) -> bool {
     let trimmed = url.trim();
-    trimmed.len() >= 10
-        && (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
+    trimmed.len() >= 10 && (trimmed.starts_with("https://") || trimmed.starts_with("http://"))
 }
 
 /// Extract a renderable OA / MiniApp rich card from `msg`, skipping vanished or recalled messages.
@@ -2561,9 +2653,7 @@ pub(crate) fn extract_oa_card_view(msg: &ChatMessage) -> Option<crate::chat::OaR
 
 /// Returns true when the card carries a banner image either at top-level or on its leading header item.
 pub(crate) fn oa_card_has_banner(card: &crate::chat::OaRichCard) -> bool {
-    card.banner_thumb
-        .as_deref()
-        .is_some_and(is_openable_oa_url)
+    card.banner_thumb.as_deref().is_some_and(is_openable_oa_url)
         || card
             .items
             .first()
@@ -2573,11 +2663,7 @@ pub(crate) fn oa_card_has_banner(card: &crate::chat::OaRichCard) -> bool {
 }
 
 /// Compute a safe, responsive OA rich card content width for any viewport width (including `< 320px`).
-pub(crate) fn compute_oa_card_width(
-    max_text_width: f32,
-    has_banner: bool,
-    has_items: bool,
-) -> f32 {
+pub(crate) fn compute_oa_card_width(max_text_width: f32, has_banner: bool, has_items: bool) -> f32 {
     if !max_text_width.is_finite() || max_text_width <= 0.0 {
         return 0.0;
     }
@@ -2636,7 +2722,11 @@ pub(crate) fn resolve_oa_card_header<'a>(
         .as_deref()
         .map(str::trim)
         .filter(|u| is_openable_oa_url(u));
-    let top_title = card.title.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    let top_title = card
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let top_desc = card
         .description
         .as_deref()
@@ -3001,9 +3091,8 @@ fn render_oa_rich_card(
                                 });
                             let r = ui.add(img);
                             if let Some(u) = item_url {
-                                let r = r
-                                    .on_hover_cursor(CursorIcon::PointingHand)
-                                    .on_hover_text(u);
+                                let r =
+                                    r.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(u);
                                 if r.clicked() {
                                     let _ = open_external_url(u);
                                 }
@@ -3148,10 +3237,15 @@ fn render_oa_action_button(
     } else {
         (pal.bg_elevated, pal.border, pal.text_muted)
     };
-    let mut widget = egui::Button::new(RichText::new(label.as_ref()).size(12.4).color(txt_col).strong())
-        .fill(fill)
-        .stroke(Stroke::new(1.0_f32, stroke_col))
-        .rounding(Rounding::same(7.0));
+    let mut widget = egui::Button::new(
+        RichText::new(label.as_ref())
+            .size(12.4)
+            .color(txt_col)
+            .strong(),
+    )
+    .fill(fill)
+    .stroke(Stroke::new(1.0_f32, stroke_col))
+    .rounding(Rounding::same(7.0));
     if let Some(w) = full_width {
         widget = widget.min_size(Vec2::new(w, 28.0));
     } else {
@@ -3421,103 +3515,99 @@ fn render_image_file_card(
                 .inner
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text("Bấm để phóng to ảnh");
-                ui.painter().rect_stroke(
-                    img_resp.rect,
-                    Rounding::same(8.0),
-                    Stroke::new(1.0_f32, pal.border),
-                );
-                if img_resp.clicked() {
+            ui.painter().rect_stroke(
+                img_resp.rect,
+                Rounding::same(8.0),
+                Stroke::new(1.0_f32, pal.border),
+            );
+            if img_resp.clicked() {
+                action = Some(BubbleAction::OpenImagePopup {
+                    tex_key: key.clone(),
+                    full_url: full_url.clone(),
+                    title: file_name.to_string(),
+                    sender: msg.sender.clone(),
+                    time: msg.time.clone(),
+                });
+            }
+            ui.add_space(6.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(truncate_chars(file_name, 42))
+                        .size(12.5)
+                        .color(text_col)
+                        .strong(),
+                )
+                .truncate(),
+            )
+            .on_hover_text(file_name);
+            let ext = file_name
+                .rsplit('.')
+                .next()
+                .filter(|_| file_name.contains('.'))
+                .unwrap_or_default()
+                .to_ascii_uppercase();
+            let meta = if ext.is_empty() {
+                "Hình ảnh".to_string()
+            } else {
+                format!("Hình ảnh · {ext}")
+            };
+            ui.label(
+                RichText::new(meta)
+                    .size(11.0)
+                    .color(text_col.linear_multiply(0.7)),
+            );
+            ui.add_space(6.0);
+            let secondary_btn_fill = if pal.is_dark {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 14)
+            } else {
+                pal.bg_elevated
+            };
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
+                let open_resp = ui
+                    .add(
+                        egui::Button::new(
+                            RichText::new("Mở")
+                                .size(12.0)
+                                .color(pal.primary_fg)
+                                .strong(),
+                        )
+                        .fill(pal.primary)
+                        .stroke(Stroke::NONE)
+                        .rounding(Rounding::same(6.0))
+                        .min_size(Vec2::new(64.0, 28.0)),
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Xem ảnh phóng to trong ứng dụng");
+                if open_resp.clicked() {
                     action = Some(BubbleAction::OpenImagePopup {
-                        tex_key: key.clone(),
-                        full_url: full_url.clone(),
+                        tex_key: key,
+                        full_url,
                         title: file_name.to_string(),
                         sender: msg.sender.clone(),
                         time: msg.time.clone(),
                     });
                 }
-                ui.add_space(6.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(truncate_chars(file_name, 42))
-                            .size(12.5)
-                            .color(text_col)
-                            .strong(),
-                    )
-                    .truncate(),
-                )
-                .on_hover_text(file_name);
-                let ext = file_name
-                    .rsplit('.')
-                    .next()
-                    .filter(|_| file_name.contains('.'))
-                    .unwrap_or_default()
-                    .to_ascii_uppercase();
-                let meta = if ext.is_empty() {
-                    "Hình ảnh".to_string()
-                } else {
-                    format!("Hình ảnh · {ext}")
-                };
-                ui.label(
-                    RichText::new(meta)
-                        .size(11.0)
-                        .color(text_col.linear_multiply(0.7)),
-                );
-                ui.add_space(6.0);
-                let secondary_btn_fill = if pal.is_dark {
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 14)
-                } else {
-                    pal.bg_elevated
-                };
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing = Vec2::new(8.0, 0.0);
-                    let open_resp = ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Mở")
-                                    .size(12.0)
-                                    .color(pal.primary_fg)
-                                    .strong(),
-                            )
-                            .fill(pal.primary)
-                            .stroke(Stroke::NONE)
-                            .rounding(Rounding::same(6.0))
-                            .min_size(Vec2::new(64.0, 28.0)),
-                        )
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Xem ảnh phóng to trong ứng dụng");
-                    if open_resp.clicked() {
-                        action = Some(BubbleAction::OpenImagePopup {
-                            tex_key: key,
-                            full_url,
-                            title: file_name.to_string(),
-                            sender: msg.sender.clone(),
-                            time: msg.time.clone(),
-                        });
-                    }
-                    let save_resp = ui
-                        .add(
-                            egui::Button::new(
-                                RichText::new("Lưu về máy")
-                                    .size(12.0)
-                                    .color(text_col),
-                            )
+                let save_resp = ui
+                    .add(
+                        egui::Button::new(RichText::new("Lưu về máy").size(12.0).color(text_col))
                             .fill(secondary_btn_fill)
                             .stroke(Stroke::new(1.0_f32, pal.border))
                             .rounding(Rounding::same(6.0))
                             .min_size(Vec2::new(98.0, 28.0)),
-                        )
-                        .on_hover_cursor(CursorIcon::PointingHand)
-                        .on_hover_text("Tải ảnh về máy (thư mục Downloads)");
-                    if save_resp.clicked() {
-                        if let Some(dl_url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
-                            action = Some(BubbleAction::SaveMedia {
-                                url: dl_url.to_string(),
-                                file_name: file_name.to_string(),
-                            });
-                        }
+                    )
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text("Tải ảnh về máy (thư mục Downloads)");
+                if save_resp.clicked() {
+                    if let Some(dl_url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
+                        action = Some(BubbleAction::SaveMedia {
+                            url: dl_url.to_string(),
+                            file_name: file_name.to_string(),
+                        });
                     }
-                });
-                return action;
+                }
+            });
+            return action;
         }
     }
 
@@ -3681,7 +3771,8 @@ fn render_video_card(
         .as_deref()
         .filter(|s| !s.is_empty())
         .unwrap_or(file_name);
-    let title_str = if raw_title.len() > 20 && !raw_title.contains(' ') && !raw_title.contains('.') {
+    let title_str = if raw_title.len() > 20 && !raw_title.contains(' ') && !raw_title.contains('.')
+    {
         "Video".to_string()
     } else {
         raw_title.to_string()
@@ -3855,10 +3946,9 @@ fn render_voice_card(
             let wave_w = (max_text_width - 52.0).clamp(56.0, 148.0);
             let bar_count = ((wave_w / 5.0) as usize).clamp(8, 24);
             let (wave_rect, _) = ui.allocate_exact_size(Vec2::new(wave_w, 16.0), Sense::hover());
-            let mut seed = msg
-                .id
-                .bytes()
-                .fold(0x9E37_79B9_7F4A_7C15_u64, |acc, b| acc.rotate_left(5) ^ (b as u64));
+            let mut seed = msg.id.bytes().fold(0x9E37_79B9_7F4A_7C15_u64, |acc, b| {
+                acc.rotate_left(5) ^ (b as u64)
+            });
             for i in 0..bar_count {
                 seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                 let amp = 0.25 + ((seed >> 48) as f32 / 65535.0) * 0.72;
@@ -3869,7 +3959,8 @@ fn render_voice_card(
                         Pos2::new(bx, wave_rect.center().y),
                         Vec2::new(2.5, bh),
                     );
-                    ui.painter().rect_filled(bar_r, Rounding::same(1.2), pal.primary);
+                    ui.painter()
+                        .rect_filled(bar_r, Rounding::same(1.2), pal.primary);
                 }
             }
             ui.label(
@@ -3944,8 +4035,13 @@ fn render_doc_card(
         } else {
             pal.bg_elevated
         };
-        ui.painter().rect_filled(badge_rect, Rounding::same(8.0), badge_bg);
-        ui.painter().rect_stroke(badge_rect, Rounding::same(8.0), Stroke::new(1.0_f32, pal.border));
+        ui.painter()
+            .rect_filled(badge_rect, Rounding::same(8.0), badge_bg);
+        ui.painter().rect_stroke(
+            badge_rect,
+            Rounding::same(8.0),
+            Stroke::new(1.0_f32, pal.border),
+        );
 
         let icon_col = match kind {
             AttachmentKind::Pdf => Color32::from_rgb(235, 87, 87),
@@ -4035,15 +4131,11 @@ fn render_doc_card(
         }
         let save_resp = ui
             .add(
-                egui::Button::new(
-                    RichText::new("Lưu về máy")
-                        .size(12.0)
-                        .color(text_col),
-                )
-                .fill(secondary_btn_fill)
-                .stroke(secondary_btn_stroke)
-                .rounding(Rounding::same(6.0))
-                .min_size(Vec2::new(96.0, 28.0)),
+                egui::Button::new(RichText::new("Lưu về máy").size(12.0).color(text_col))
+                    .fill(secondary_btn_fill)
+                    .stroke(secondary_btn_stroke)
+                    .rounding(Rounding::same(6.0))
+                    .min_size(Vec2::new(96.0, 28.0)),
             )
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text("Tải và lưu tập tin về máy tính");
@@ -4075,13 +4167,11 @@ fn render_doc_card(
         ui.horizontal(|ui| {
             let full_resp = ui
                 .add(
-                    egui::Button::new(
-                        RichText::new("Xem đầy đủ").size(12.5).color(text_col),
-                    )
-                    .fill(secondary_btn_fill)
-                    .stroke(secondary_btn_stroke)
-                    .rounding(Rounding::same(6.0))
-                    .min_size(Vec2::new(92.0, 26.0)),
+                    egui::Button::new(RichText::new("Xem đầy đủ").size(12.5).color(text_col))
+                        .fill(secondary_btn_fill)
+                        .stroke(secondary_btn_stroke)
+                        .rounding(Rounding::same(6.0))
+                        .min_size(Vec2::new(92.0, 26.0)),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text("Mở toàn bộ nội dung trong app");
@@ -4114,13 +4204,11 @@ fn render_doc_card(
         ui.horizontal(|ui| {
             let prev_resp = ui
                 .add(
-                    egui::Button::new(
-                        RichText::new("Xem trước").size(12.5).color(text_col),
-                    )
-                    .fill(secondary_btn_fill)
-                    .stroke(secondary_btn_stroke)
-                    .rounding(Rounding::same(6.0))
-                    .min_size(Vec2::new(92.0, 26.0)),
+                    egui::Button::new(RichText::new("Xem trước").size(12.5).color(text_col))
+                        .fill(secondary_btn_fill)
+                        .stroke(secondary_btn_stroke)
+                        .rounding(Rounding::same(6.0))
+                        .min_size(Vec2::new(92.0, 26.0)),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand)
                 .on_hover_text("Đọc nội dung ngay trong app");
@@ -4173,7 +4261,6 @@ fn format_duration_mmss(secs: Option<u64>) -> String {
     }
 }
 
-
 pub(super) fn is_zalo_file_or_video_message(msg: &ChatMessage) -> bool {
     let trimmed = strip_recall_prefix(&msg.text);
     msg.kind == crate::message_model::MessageKind::Video
@@ -4181,7 +4268,8 @@ pub(super) fn is_zalo_file_or_video_message(msg: &ChatMessage) -> bool {
         || matches!(
             msg.link_src.as_deref(),
             Some("Tập tin Zalo") | Some("Video Zalo")
-        ) || trimmed.starts_with("[Tập tin]")
+        )
+        || trimmed.starts_with("[Tập tin]")
         || trimmed.starts_with("[Video]")
         || trimmed.starts_with("[Tin nhắn thoại]")
         || msg.link_url.as_deref().is_some_and(|u| {
@@ -4508,7 +4596,10 @@ fn render_photo_album_grid(
             }
         });
     }
-    if let Some(cap) = members.iter().find_map(|(_, m)| extract_photo_user_caption(m)) {
+    if let Some(cap) = members
+        .iter()
+        .find_map(|(_, m)| extract_photo_user_caption(m))
+    {
         ui.add_space(5.0);
         render_chat_markdown_block(ui, cap, text_col, pal);
     }
@@ -4648,7 +4739,8 @@ fn check_bubble_double_click_reply(
     }
     let (dbl_clicked, interact_pos) = ui.input(|i| {
         (
-            i.pointer.button_double_clicked(egui::PointerButton::Primary),
+            i.pointer
+                .button_double_clicked(egui::PointerButton::Primary),
             i.pointer.interact_pos(),
         )
     });
@@ -4705,7 +4797,8 @@ pub(super) fn render_chat_bubble(
         extract_call_card_view(msg)
     };
     let is_call_card = call_card_opt.is_some();
-    let is_photo_card = !suppress_cards && !has_sticker && !is_call_card && is_zalo_photo_message(msg);
+    let is_photo_card =
+        !suppress_cards && !has_sticker && !is_call_card && is_zalo_photo_message(msg);
     let is_file_card =
         !suppress_cards && !has_sticker && !is_call_card && is_zalo_file_or_video_message(msg);
     let oa_card_opt =
@@ -4954,7 +5047,11 @@ pub(super) fn render_chat_bubble(
                         .max(measure(&dom, 12.6))
                         + 8.0
                 };
-                let max_w = if is_file_card { max_text_width.min(380.0) } else { max_text_width.min(360.0) };
+                let max_w = if is_file_card {
+                    max_text_width.min(380.0)
+                } else {
+                    max_text_width.min(360.0)
+                };
                 let safe_max_w = max_w.max(0.0);
                 let preferred_min = if is_file_card { 280.0_f32 } else { 160.0_f32 };
                 let min_card_w = preferred_min.min(safe_max_w);
@@ -5360,11 +5457,7 @@ pub(super) fn render_chat_bubble(
                                 } else {
                                     msg.time.clone()
                                 };
-                                ui.label(
-                                    RichText::new(ts)
-                                        .color(pal.bubble_in_meta)
-                                        .size(11.0),
-                                );
+                                ui.label(RichText::new(ts).color(pal.bubble_in_meta).size(11.0));
                             }
                             if !vanished {
                                 if let Some(badge) = vanish_badge_label(vanish_remain) {
@@ -5372,7 +5465,10 @@ pub(super) fn render_chat_bubble(
                                         ui.add_space(1.0);
                                     }
                                     ui.label(
-                                        RichText::new(badge).size(10.5).color(pal.bubble_in_meta).italics(),
+                                        RichText::new(badge)
+                                            .size(10.5)
+                                            .color(pal.bubble_in_meta)
+                                            .italics(),
                                     );
                                 }
                             }
@@ -5404,18 +5500,22 @@ pub(super) fn render_chat_bubble(
                     .or(card_action)
                     .or(hover_action)
                     // Album tiles open their own menus; a row-wide one would target photo 1.
-                    .or_else(|| if album.len() >= 2 { None } else {
-                        bubble_context_menu(
-                            ui,
-                            &fr.response,
-                            msg,
-                            idx,
-                            pal,
-                            emoji_textures,
-                            has_interactive_card,
-                            display_sender,
-                            pending_translate,
-                        )
+                    .or_else(|| {
+                        if album.len() >= 2 {
+                            None
+                        } else {
+                            bubble_context_menu(
+                                ui,
+                                &fr.response,
+                                msg,
+                                idx,
+                                pal,
+                                emoji_textures,
+                                has_interactive_card,
+                                display_sender,
+                                pending_translate,
+                            )
+                        }
                     })
             })
             .inner
@@ -5629,7 +5729,10 @@ fn clamp_context_menu_pos(menu_pos: Pos2, screen: Rect, outer_w: f32, outer_h: f
     let max_x = (screen.right() - outer_w - 8.0).max(min_x);
     let min_y = screen.top() + 8.0;
     let max_y = (screen.bottom() - outer_h - 8.0).max(min_y);
-    Pos2::new(menu_pos.x.clamp(min_x, max_x), menu_pos.y.clamp(min_y, max_y))
+    Pos2::new(
+        menu_pos.x.clamp(min_x, max_x),
+        menu_pos.y.clamp(min_y, max_y),
+    )
 }
 
 /// Compute screen-clamped position for the translate language flyout beside `outer_menu_rect`.
@@ -5654,12 +5757,7 @@ fn translate_flyout_pos(
 }
 
 /// True while `pos` travels horizontally or diagonally across the margin and gap toward `flyout`.
-fn translate_corridor_contains(
-    outer_menu_rect: Rect,
-    row: Rect,
-    flyout: Rect,
-    pos: Pos2,
-) -> bool {
+fn translate_corridor_contains(outer_menu_rect: Rect, row: Rect, flyout: Rect, pos: Pos2) -> bool {
     let full_y_min = row.top().min(flyout.top()) - 4.0;
     let full_y_max = row.bottom().max(flyout.bottom()) + 4.0;
     let pad_y_max = (row.bottom() + 20.0).min(full_y_max);
@@ -5715,7 +5813,8 @@ fn should_keep_translate_flyout_open(
         return true;
     }
     if let Some(fr) = flyout_rect {
-        if fr.expand(4.0).contains(pos) || translate_corridor_contains(outer_menu_rect, row, fr, pos)
+        if fr.expand(4.0).contains(pos)
+            || translate_corridor_contains(outer_menu_rect, row, fr, pos)
         {
             return true;
         }
@@ -5845,8 +5944,7 @@ pub(super) fn bubble_context_menu(
                     }
 
                     // Tin đã biến mất: vô hiệu mọi thao tác media/link (chỉ cho xoá).
-                    let vanished =
-                        msg.text.trim() == crate::chat::VANISH_EXPIRED_TEXT;
+                    let vanished = msg.text.trim() == crate::chat::VANISH_EXPIRED_TEXT;
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(4.0, 0.0);
                         for &(code, key, tooltip) in &REACTION_LIST {
@@ -5880,9 +5978,8 @@ pub(super) fn bubble_context_menu(
                             let clear_clicked = clear_resp.clicked();
                             clear_resp.on_hover_text("Bỏ thả cảm xúc");
                             if clear_clicked {
-                                action = Some(BubbleAction::React(
-                                    crate::chat::CLEAR_REACTION_CODE,
-                                ));
+                                action =
+                                    Some(BubbleAction::React(crate::chat::CLEAR_REACTION_CODE));
                                 close_menu = true;
                             }
                         }
@@ -5910,8 +6007,7 @@ pub(super) fn bubble_context_menu(
                     }
 
                     if !vanished
-                        && menu_item(ui, lucide::COPY, "Copy tin nhắn", pal.text_primary)
-                            .clicked()
+                        && menu_item(ui, lucide::COPY, "Copy tin nhắn", pal.text_primary).clicked()
                     {
                         ui.ctx().copy_text(msg.text.clone());
                         close_menu = true;
@@ -5935,7 +6031,8 @@ pub(super) fn bubble_context_menu(
                             let sub_open: bool = ui
                                 .ctx()
                                 .data(|d| d.get_temp(translate_sub_key).unwrap_or(false));
-                            let resp = menu_item(ui, lucide::GLOBE, "Dịch tin nhắn", pal.text_primary);
+                            let resp =
+                                menu_item(ui, lucide::GLOBE, "Dịch tin nhắn", pal.text_primary);
                             if sub_open && !resp.hovered() {
                                 // Keep the row highlighted while its flyout is open.
                                 ui.painter().rect_filled(
@@ -5943,7 +6040,13 @@ pub(super) fn bubble_context_menu(
                                     Rounding::same(6.0),
                                     ui.visuals().widgets.hovered.weak_bg_fill,
                                 );
-                                menu_item_paint(ui, resp.rect, lucide::GLOBE, "Dịch tin nhắn", pal.text_primary);
+                                menu_item_paint(
+                                    ui,
+                                    resp.rect,
+                                    lucide::GLOBE,
+                                    "Dịch tin nhắn",
+                                    pal.text_primary,
+                                );
                             }
                             ui.painter().text(
                                 Pos2::new(resp.rect.right() - 12.0, resp.rect.center().y),
@@ -6065,8 +6168,13 @@ pub(super) fn bubble_context_menu(
                             if matches!(
                                 classify_attachment(msg),
                                 Some(AttachmentKind::Voice | AttachmentKind::Audio)
-                            ) && menu_item(ui, lucide::MIC, "Nghe tin nhắn thoại", pal.text_primary)
-                                .clicked()
+                            ) && menu_item(
+                                ui,
+                                lucide::MIC,
+                                "Nghe tin nhắn thoại",
+                                pal.text_primary,
+                            )
+                            .clicked()
                             {
                                 action = Some(BubbleAction::PlayVoice {
                                     url: url.to_string(),
@@ -6115,13 +6223,7 @@ pub(super) fn bubble_context_menu(
                         }
                         if msg.is_outgoing
                             && msg.edited
-                            && menu_item(
-                                ui,
-                                "🕘",
-                                "Xem lịch sử sửa",
-                                pal.text_primary,
-                            )
-                            .clicked()
+                            && menu_item(ui, "🕘", "Xem lịch sử sửa", pal.text_primary).clicked()
                         {
                             action = Some(BubbleAction::ShowEditHistory);
                             close_menu = true;
@@ -6301,11 +6403,11 @@ pub(super) fn resolve_quote_view(
     msg: &ChatMessage,
     album: &[(usize, &ChatMessage)],
 ) -> Option<ResolvedQuoteView> {
-    let wire_q = msg
-        .wire_ref
-        .fields
-        .get("quote")
-        .or_else(|| msg.history_source.as_ref().and_then(|v| v.pointer("/meta/quote")));
+    let wire_q = msg.wire_ref.fields.get("quote").or_else(|| {
+        msg.history_source
+            .as_ref()
+            .and_then(|v| v.pointer("/meta/quote"))
+    });
     let wire_parsed = wire_q.map(crate::chat::extract_quote_reply_fields);
     let wire_thumb = wire_q.and_then(crate::chat::extract_quote_thumb_url);
 
@@ -6417,7 +6519,11 @@ pub(super) fn render_quote_block_with_media(
         }
     }
 
-    let thumb_reserved = if thumb_tex.is_some() { 42.0_f32 } else { 0.0_f32 };
+    let thumb_reserved = if thumb_tex.is_some() {
+        42.0_f32
+    } else {
+        0.0_f32
+    };
     let inner_col_w = (max_w - 28.0 - thumb_reserved).max(60.0);
     let frame = egui::Frame::none()
         .fill(bg_col)
@@ -6529,14 +6635,18 @@ pub(super) fn render_hover_reaction_bar(
     let (x, y) = if fits_left {
         (
             bubble_rect.left() - side_gap - bar_w,
-            (bubble_rect.center().y - bar_h * 0.5)
-                .clamp(ui.clip_rect().top() + 4.0, (ui.clip_rect().bottom() - bar_h - 4.0).max(ui.clip_rect().top() + 4.0)),
+            (bubble_rect.center().y - bar_h * 0.5).clamp(
+                ui.clip_rect().top() + 4.0,
+                (ui.clip_rect().bottom() - bar_h - 4.0).max(ui.clip_rect().top() + 4.0),
+            ),
         )
     } else if fits_right {
         (
             bubble_rect.right() + side_gap,
-            (bubble_rect.center().y - bar_h * 0.5)
-                .clamp(ui.clip_rect().top() + 4.0, (ui.clip_rect().bottom() - bar_h - 4.0).max(ui.clip_rect().top() + 4.0)),
+            (bubble_rect.center().y - bar_h * 0.5).clamp(
+                ui.clip_rect().top() + 4.0,
+                (ui.clip_rect().bottom() - bar_h - 4.0).max(ui.clip_rect().top() + 4.0),
+            ),
         )
     } else {
         let fx = if outgoing {
@@ -6644,7 +6754,8 @@ pub(super) fn render_hover_reaction_bar(
                         let (h_rect, h_resp) =
                             ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                         if h_resp.hovered() {
-                            ui.painter().rect_filled(h_rect, Rounding::same(6.0), pal.bg_hover);
+                            ui.painter()
+                                .rect_filled(h_rect, Rounding::same(6.0), pal.bg_hover);
                         }
                         if let Some(tex) = emoji_textures.get("heart") {
                             let icon = Rect::from_center_size(
@@ -6677,14 +6788,19 @@ pub(super) fn render_hover_reaction_bar(
                         let (r_rect, r_resp) =
                             ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                         if r_resp.hovered() {
-                            ui.painter().rect_filled(r_rect, Rounding::same(6.0), pal.bg_hover);
+                            ui.painter()
+                                .rect_filled(r_rect, Rounding::same(6.0), pal.bg_hover);
                         }
                         ui.painter().text(
                             r_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             lucide::QUOTE,
                             FontId::proportional(13.5),
-                            if r_resp.hovered() { pal.text_primary } else { pal.text_secondary },
+                            if r_resp.hovered() {
+                                pal.text_primary
+                            } else {
+                                pal.text_secondary
+                            },
                         );
                         if r_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -6697,14 +6813,19 @@ pub(super) fn render_hover_reaction_bar(
                         let (f_rect, f_resp) =
                             ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                         if f_resp.hovered() {
-                            ui.painter().rect_filled(f_rect, Rounding::same(6.0), pal.bg_hover);
+                            ui.painter()
+                                .rect_filled(f_rect, Rounding::same(6.0), pal.bg_hover);
                         }
                         ui.painter().text(
                             f_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             lucide::FORWARD,
                             FontId::proportional(13.5),
-                            if f_resp.hovered() { pal.text_primary } else { pal.text_secondary },
+                            if f_resp.hovered() {
+                                pal.text_primary
+                            } else {
+                                pal.text_secondary
+                            },
                         );
                         if f_resp
                             .on_hover_cursor(CursorIcon::PointingHand)
@@ -6718,7 +6839,8 @@ pub(super) fn render_hover_reaction_bar(
                         let (m_rect, m_resp) =
                             ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
                         if m_resp.hovered() {
-                            ui.painter().rect_filled(m_rect, Rounding::same(6.0), pal.bg_hover);
+                            ui.painter()
+                                .rect_filled(m_rect, Rounding::same(6.0), pal.bg_hover);
                         }
                         let dot_col = if m_resp.hovered() {
                             pal.text_primary
@@ -6842,11 +6964,11 @@ pub(super) fn render_reactions(
             if total > 0 {
                 // One compact pill like Zalo: up to 3 icons + the total. Separate pills per icon
                 // grew wider than a sticker bubble and were clipped at the window edge.
-            let fr_resp = egui::Frame::none()
-                .fill(pal.bg_elevated)
-                .stroke(Stroke::new(1.0_f32, pal.border))
-                .rounding(Rounding::same(17.5))
-                .inner_margin(Margin::symmetric(8.0, 3.0))
+                let fr_resp = egui::Frame::none()
+                    .fill(pal.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .rounding(Rounding::same(17.5))
+                    .inner_margin(Margin::symmetric(8.0, 3.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing = Vec2::new(2.0, 0.0);

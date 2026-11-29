@@ -3040,14 +3040,7 @@ impl CallBridge {
                                     });
                                     let _ = dispatch_send_signal(&s_snap, 407, &req_407).await;
                                     // Probe UDP relay + ZRTP (logic cũ chuyển từ invite sang).
-                                    let (
-                                        relay_src,
-                                        from_u,
-                                        part_u,
-                                        is_vid,
-                                        sess_raw,
-                                        grp_u32,
-                                    ) = {
+                                    let (relay_src, from_u, part_u, is_vid, sess_raw, grp_u32) = {
                                         let g = active_clone.lock().await;
                                         match g.as_ref() {
                                             Some(s) => (
@@ -3061,25 +3054,21 @@ impl CallBridge {
                                             None => return,
                                         }
                                     };
-                                    let (
-                                        udp_rtp_sock,
-                                        udp_rtcp_sock,
-                                        keepalive_abort,
-                                        zrtp_probe,
-                                    ) = start_zrtp_udp_relay_session_with_probe(
-                                        &relay_src,
-                                        from_u,
-                                        part_u,
-                                        cid as u32,
-                                        false,
-                                        &sess_raw,
-                                        if grp && grp_u32 != 0 {
-                                            Some(grp_u32)
-                                        } else {
-                                            None
-                                        },
-                                    )
-                                    .await;
+                                    let (udp_rtp_sock, udp_rtcp_sock, keepalive_abort, zrtp_probe) =
+                                        start_zrtp_udp_relay_session_with_probe(
+                                            &relay_src,
+                                            from_u,
+                                            part_u,
+                                            cid as u32,
+                                            false,
+                                            &sess_raw,
+                                            if grp && grp_u32 != 0 {
+                                                Some(grp_u32)
+                                            } else {
+                                                None
+                                            },
+                                        )
+                                        .await;
                                     let (
                                         mut rtp_ip,
                                         mut rtcp_ip,
@@ -3133,10 +3122,13 @@ impl CallBridge {
                             eprintln!(
                                 "[call] AnswerCall accept={} guard={}",
                                 accept,
-                                guard.as_ref().map(|st| format!(
-                                    "call_id={} connected={} ringing_sent={}",
-                                    st.call_id, st.is_connected, st.ringing_sent
-                                )).unwrap_or_else(|| "None".into())
+                                guard
+                                    .as_ref()
+                                    .map(|st| format!(
+                                        "call_id={} connected={} ringing_sent={}",
+                                        st.call_id, st.is_connected, st.ringing_sent
+                                    ))
+                                    .unwrap_or_else(|| "None".into())
                             );
                             if let Some(ref mut st) = *guard {
                                 let call_id = st.call_id;
@@ -3360,10 +3352,7 @@ impl CallBridge {
                         if let Some(ref mut st) = *guard {
                             st.is_video = st.is_video || is_on_cam;
                             st.cam_enabled = is_on_cam;
-                            if st.media.is_none()
-                                && is_on_cam
-                                && can_upgrade_call_media(st)
-                            {
+                            if st.media.is_none() && is_on_cam && can_upgrade_call_media(st) {
                                 let rtcp_addr = if st.rtcp_ip.trim().is_empty() {
                                     st.rtp_ip.clone()
                                 } else {
@@ -3739,10 +3728,13 @@ impl CallBridge {
                                     "[call] answer evt: ev_call_id={} status={} state={}",
                                     ev_call_id,
                                     status,
-                                    guard.as_ref().map(|st| format!(
-                                        "call_id={} connected={} caller={}",
-                                        st.call_id, st.is_connected, st.is_caller
-                                    )).unwrap_or_else(|| "None".into())
+                                    guard
+                                        .as_ref()
+                                        .map(|st| format!(
+                                            "call_id={} connected={} caller={}",
+                                            st.call_id, st.is_connected, st.is_caller
+                                        ))
+                                        .unwrap_or_else(|| "None".into())
                                 );
                                 if guard.is_none() {
                                     let self_uin = s_snap
@@ -3911,7 +3903,10 @@ impl CallBridge {
                                     //    or rejected/ended on another device (eff_status != 0).
                                     // Dismiss ringing on this desktop client and clean up active call resources.
                                     let is_group = st_check.is_group;
-                                    eprintln!("[call] dismiss: mobile handled call {}, eff_status={}", ev_call_id, eff_status);
+                                    eprintln!(
+                                        "[call] dismiss: mobile handled call {}, eff_status={}",
+                                        ev_call_id, eff_status
+                                    );
                                     let _taken = guard.take();
                                     dismissed_by_peer.insert(ev_call_id);
                                     let _ = gui_tx.send(GuiEvent::CallStateChanged("free".into()));
@@ -4651,7 +4646,8 @@ impl CallBridge {
                                     let gui_tx_timeout = gui_tx.clone();
                                     let ctx_timeout = egui_ctx.clone();
                                     tokio::spawn(async move {
-                                        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+                                        tokio::time::sleep(std::time::Duration::from_secs(60))
+                                            .await;
                                         let mut g = active_timeout.lock().await;
                                         if let Some(st) = g.as_ref() {
                                             if st.call_id == call_id
@@ -4663,11 +4659,11 @@ impl CallBridge {
                                                 let _ = gui_tx_timeout.send(
                                                     GuiEvent::CallStateChanged("free".into()),
                                                 );
-                                                let _ = gui_tx_timeout.send(
-                                                    GuiEvent::StatusUpdate(
-                                                        "Cuộc gọi đến đã kết thúc (hết chuông)".into(),
-                                                    ),
-                                                );
+                                                let _ =
+                                                    gui_tx_timeout.send(GuiEvent::StatusUpdate(
+                                                        "Cuộc gọi đến đã kết thúc (hết chuông)"
+                                                            .into(),
+                                                    ));
                                                 ctx_timeout.request_repaint();
                                             }
                                         }

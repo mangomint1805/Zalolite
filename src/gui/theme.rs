@@ -62,32 +62,32 @@ impl ThemePalette {
         // Hatsune Miku teal (#39C5BB) as the primary accent and dark text on teal.
         Self {
             is_dark: true,
-            bg_app: Color32::from_rgb(0, 0, 0),              // #000000
-            bg_sidebar: Color32::from_rgb(0, 0, 0),          // #000000
-            bg_chat_canvas: Color32::from_rgb(0, 0, 0),      // #000000
-            bg_elevated: Color32::from_rgb(17, 18, 20),      // #111214
-            bg_hover: Color32::from_rgb(26, 28, 31),         // #1A1C1F
-            bg_selected: Color32::from_rgb(10, 46, 43),      // #0A2E2B teal tint
-            bg_input: Color32::from_rgb(12, 13, 14),         // #0C0D0E
-            bg_input_track: Color32::from_rgb(16, 17, 19),   // #101113 segmented track
-            border: Color32::from_rgb(36, 39, 42),           // #24272A
-            text_primary: Color32::from_rgb(232, 240, 239),  // #E8F0EF
+            bg_app: Color32::from_rgb(0, 0, 0),         // #000000
+            bg_sidebar: Color32::from_rgb(0, 0, 0),     // #000000
+            bg_chat_canvas: Color32::from_rgb(0, 0, 0), // #000000
+            bg_elevated: Color32::from_rgb(17, 18, 20), // #111214
+            bg_hover: Color32::from_rgb(26, 28, 31),    // #1A1C1F
+            bg_selected: Color32::from_rgb(10, 46, 43), // #0A2E2B teal tint
+            bg_input: Color32::from_rgb(12, 13, 14),    // #0C0D0E
+            bg_input_track: Color32::from_rgb(16, 17, 19), // #101113 segmented track
+            border: Color32::from_rgb(36, 39, 42),      // #24272A
+            text_primary: Color32::from_rgb(232, 240, 239), // #E8F0EF
             text_secondary: Color32::from_rgb(172, 186, 185), // #ACBAB9
-            text_muted: Color32::from_rgb(138, 152, 151),    // #8A9897
-            primary: Color32::from_rgb(57, 197, 187),        // #39C5BB Miku teal
+            text_muted: Color32::from_rgb(138, 152, 151), // #8A9897
+            primary: Color32::from_rgb(57, 197, 187),   // #39C5BB Miku teal
             primary_hover: Color32::from_rgb(110, 221, 212), // #6EDDD4
-            accent_online: Color32::from_rgb(74, 222, 128),  // #4ADE80
-            danger: Color32::from_rgb(220, 38, 38),          // #DC2626
-            danger_text: Color32::from_rgb(248, 113, 113),   // #F87171
-            warning: Color32::from_rgb(251, 191, 36),        // #FBBF24
+            accent_online: Color32::from_rgb(74, 222, 128), // #4ADE80
+            danger: Color32::from_rgb(220, 38, 38),     // #DC2626
+            danger_text: Color32::from_rgb(248, 113, 113), // #F87171
+            warning: Color32::from_rgb(251, 191, 36),   // #FBBF24
             reaction_star: Color32::from_rgb(255, 105, 180), // #FF69B4 Miku pink
-            code_bg: Color32::from_rgb(12, 13, 14),          // #0C0D0E
-            link_text: Color32::from_rgb(94, 220, 210),      // #5EDCD2
-            primary_fg: Color32::from_rgb(2, 28, 26),        // #021C1A dark text on teal
-            bubble_out_bg: Color32::from_rgb(12, 61, 57),    // #0C3D39 deep teal
+            code_bg: Color32::from_rgb(12, 13, 14),     // #0C0D0E
+            link_text: Color32::from_rgb(94, 220, 210), // #5EDCD2
+            primary_fg: Color32::from_rgb(2, 28, 26),   // #021C1A dark text on teal
+            bubble_out_bg: Color32::from_rgb(12, 61, 57), // #0C3D39 deep teal
             bubble_out_text: Color32::from_rgb(232, 252, 249), // #E8FCF9
             bubble_out_meta: Color32::from_rgb(150, 214, 207), // #96D6CF
-            bubble_in_bg: Color32::from_rgb(20, 21, 23),     // #141517
+            bubble_in_bg: Color32::from_rgb(20, 21, 23), // #141517
             bubble_in_border: Color32::from_rgb(36, 39, 42), // #24272A
             bubble_in_text: Color32::from_rgb(232, 240, 239), // #E8F0EF
             bubble_in_meta: Color32::from_rgb(150, 160, 162), // #96A0A2
@@ -98,35 +98,35 @@ impl ThemePalette {
         // Zalo PC Light + layered surface depth + WCAG 2.1 AA contrast (>= 4.5:1)
         Self {
             is_dark: false,
-            bg_app: Color32::from_rgb(248, 250, 252),         // #F8FAFC
-            bg_sidebar: Color32::from_rgb(248, 250, 252),     // #F8FAFC
+            bg_app: Color32::from_rgb(248, 250, 252), // #F8FAFC
+            bg_sidebar: Color32::from_rgb(248, 250, 252), // #F8FAFC
             bg_chat_canvas: Color32::from_rgb(235, 240, 247), // #EBF0F7
-            bg_elevated: Color32::WHITE,                      // #FFFFFF
-            bg_hover: Color32::from_rgb(237, 242, 247),       // #EDF2F7
-            bg_selected: Color32::from_rgb(229, 241, 255),    // #E5F1FF
-            bg_input: Color32::WHITE,                         // #FFFFFF
+            bg_elevated: Color32::WHITE,              // #FFFFFF
+            bg_hover: Color32::from_rgb(237, 242, 247), // #EDF2F7
+            bg_selected: Color32::from_rgb(229, 241, 255), // #E5F1FF
+            bg_input: Color32::WHITE,                 // #FFFFFF
             bg_input_track: Color32::from_rgb(230, 236, 245), // #E6ECF5 segmented track
-            border: Color32::from_rgb(203, 213, 225),         // #CBD5E1
-            text_primary: Color32::from_rgb(15, 23, 42),      // #0F172A
-            text_secondary: Color32::from_rgb(71, 85, 105),   // #475569
-            text_muted: Color32::from_rgb(92, 100, 112),      // #5C6470 (5.22-5.98:1)
-            primary: Color32::from_rgb(0, 104, 255),          // #0068FF (4.75:1 with white)
-            primary_hover: Color32::from_rgb(0, 85, 212),     // #0055D4 (5.65:1 on #E5F1FF)
-            accent_online: Color32::from_rgb(4, 120, 87),     // #047857 (4.79-5.48:1)
-            danger: Color32::from_rgb(195, 24, 24),           // #C31818 (5.30-6.06:1)
-            danger_text: Color32::from_rgb(195, 24, 24),      // #C31818
-            warning: Color32::from_rgb(154, 91, 0),           // #9A5B00 (4.74-5.43:1)
-            reaction_star: Color32::from_rgb(154, 91, 0),     // #9A5B00
-            code_bg: Color32::from_rgb(241, 245, 249),        // #F1F5F9
-            link_text: Color32::from_rgb(0, 85, 212),         // #0055D4
+            border: Color32::from_rgb(203, 213, 225), // #CBD5E1
+            text_primary: Color32::from_rgb(15, 23, 42), // #0F172A
+            text_secondary: Color32::from_rgb(71, 85, 105), // #475569
+            text_muted: Color32::from_rgb(92, 100, 112), // #5C6470 (5.22-5.98:1)
+            primary: Color32::from_rgb(0, 104, 255),  // #0068FF (4.75:1 with white)
+            primary_hover: Color32::from_rgb(0, 85, 212), // #0055D4 (5.65:1 on #E5F1FF)
+            accent_online: Color32::from_rgb(4, 120, 87), // #047857 (4.79-5.48:1)
+            danger: Color32::from_rgb(195, 24, 24),   // #C31818 (5.30-6.06:1)
+            danger_text: Color32::from_rgb(195, 24, 24), // #C31818
+            warning: Color32::from_rgb(154, 91, 0),   // #9A5B00 (4.74-5.43:1)
+            reaction_star: Color32::from_rgb(154, 91, 0), // #9A5B00
+            code_bg: Color32::from_rgb(241, 245, 249), // #F1F5F9
+            link_text: Color32::from_rgb(0, 85, 212), // #0055D4
             primary_fg: Color32::WHITE,
-            bubble_out_bg: Color32::from_rgb(229, 239, 255),  // #E5EFFF
-            bubble_out_text: Color32::from_rgb(15, 23, 42),   // #0F172A
-            bubble_out_meta: Color32::from_rgb(67, 88, 117),  // #435875 (6.27:1)
-            bubble_in_bg: Color32::WHITE,                     // #FFFFFF
+            bubble_out_bg: Color32::from_rgb(229, 239, 255), // #E5EFFF
+            bubble_out_text: Color32::from_rgb(15, 23, 42),  // #0F172A
+            bubble_out_meta: Color32::from_rgb(67, 88, 117), // #435875 (6.27:1)
+            bubble_in_bg: Color32::WHITE,                    // #FFFFFF
             bubble_in_border: Color32::from_rgb(216, 224, 236), // #D8E0EC
-            bubble_in_text: Color32::from_rgb(15, 23, 42),    // #0F172A
-            bubble_in_meta: Color32::from_rgb(92, 100, 112),  // #5C6470 (5.98:1)
+            bubble_in_text: Color32::from_rgb(15, 23, 42),   // #0F172A
+            bubble_in_meta: Color32::from_rgb(92, 100, 112), // #5C6470 (5.98:1)
         }
     }
 
@@ -193,9 +193,15 @@ impl ThemePalette {
         } else {
             0.0
         };
-        style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(13.5));
-        style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
-        style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(11.5));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(13.5));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Small, egui::FontId::proportional(11.5));
         style.visuals = visuals;
 
         // Bind active egui::Theme, style slot, and current style so OS theme/persistence
@@ -325,9 +331,15 @@ impl ThemePalette {
             }
             let a = fg.a() as f32 / 255.0;
             let mix = |f: u8, b: u8| -> u8 {
-                ((f as f32 * a) + (b as f32 * (1.0 - a))).round().clamp(0.0, 255.0) as u8
+                ((f as f32 * a) + (b as f32 * (1.0 - a)))
+                    .round()
+                    .clamp(0.0, 255.0) as u8
             };
-            Color32::from_rgb(mix(fg.r(), bg.r()), mix(fg.g(), bg.g()), mix(fg.b(), bg.b()))
+            Color32::from_rgb(
+                mix(fg.r(), bg.r()),
+                mix(fg.g(), bg.g()),
+                mix(fg.b(), bg.b()),
+            )
         };
 
         if let Some(hex) = primary_hex {
@@ -360,23 +372,23 @@ impl ThemePalette {
                 self.bubble_out_bg = c;
                 let dark_text = Color32::from_rgb(15, 23, 42);
                 let light_text = Color32::from_rgb(235, 240, 246);
-                self.bubble_out_text =
-                    if contrast_ratio(dark_text, effective) >= contrast_ratio(light_text, effective)
-                    {
-                        dark_text
-                    } else {
-                        light_text
-                    };
+                self.bubble_out_text = if contrast_ratio(dark_text, effective)
+                    >= contrast_ratio(light_text, effective)
+                {
+                    dark_text
+                } else {
+                    light_text
+                };
 
                 let dark_meta = Color32::from_rgb(67, 88, 117);
                 let light_meta = Color32::from_rgb(157, 178, 204);
-                self.bubble_out_meta =
-                    if contrast_ratio(dark_meta, effective) >= contrast_ratio(light_meta, effective)
-                    {
-                        dark_meta
-                    } else {
-                        light_meta
-                    };
+                self.bubble_out_meta = if contrast_ratio(dark_meta, effective)
+                    >= contrast_ratio(light_meta, effective)
+                {
+                    dark_meta
+                } else {
+                    light_meta
+                };
             }
         }
         if let Some(hex) = bubble_in_hex {
@@ -385,23 +397,23 @@ impl ThemePalette {
                 self.bubble_in_bg = c;
                 let dark_text = Color32::from_rgb(15, 23, 42);
                 let light_text = Color32::from_rgb(230, 233, 238);
-                self.bubble_in_text =
-                    if contrast_ratio(dark_text, effective) >= contrast_ratio(light_text, effective)
-                    {
-                        dark_text
-                    } else {
-                        light_text
-                    };
+                self.bubble_in_text = if contrast_ratio(dark_text, effective)
+                    >= contrast_ratio(light_text, effective)
+                {
+                    dark_text
+                } else {
+                    light_text
+                };
 
                 let dark_meta = Color32::from_rgb(92, 100, 112);
                 let light_meta = Color32::from_rgb(150, 159, 174);
-                self.bubble_in_meta =
-                    if contrast_ratio(dark_meta, effective) >= contrast_ratio(light_meta, effective)
-                    {
-                        dark_meta
-                    } else {
-                        light_meta
-                    };
+                self.bubble_in_meta = if contrast_ratio(dark_meta, effective)
+                    >= contrast_ratio(light_meta, effective)
+                {
+                    dark_meta
+                } else {
+                    light_meta
+                };
             }
         }
     }
@@ -588,12 +600,7 @@ pub(super) fn matches_vn_query(haystack: &str, query_lower: &str, query_folded: 
     !query_folded.is_empty() && fold_vn_search(haystack).contains(query_folded)
 }
 
-fn paint_circular_image(
-    painter: &egui::Painter,
-    center: Pos2,
-    radius: f32,
-    tex: &TextureHandle,
-) {
+fn paint_circular_image(painter: &egui::Painter, center: Pos2, radius: f32, tex: &TextureHandle) {
     let [tw, th] = tex.size();
     let (uv_min, uv_max) = if tw == th || tw == 0 || th == 0 {
         (Pos2::ZERO, Pos2::new(1.0, 1.0))
@@ -660,11 +667,11 @@ fn circular_image_mesh(
         let next_outer = inner + 3;
         mesh.indices.extend_from_slice(&[0, inner, next_inner]);
         mesh.indices.extend_from_slice(&[inner, outer, next_outer]);
-        mesh.indices.extend_from_slice(&[inner, next_outer, next_inner]);
+        mesh.indices
+            .extend_from_slice(&[inner, next_outer, next_inner]);
     }
     mesh
 }
-
 
 fn paint_single_circle_avatar(
     painter: &egui::Painter,
@@ -787,9 +794,7 @@ pub(super) fn paint_user_avatar(
     // Vẽ avatar nhóm chuẩn đơn với màu sắc và tên viết tắt đẹp mắt, không cắt ghép chữ li ti
     let has_any_photo = slots.iter().any(|(_, u)| !u.is_empty());
     if !has_any_photo {
-        paint_single_circle_avatar(
-            painter, center, radius, name, true, None, textures, loading,
-        );
+        paint_single_circle_avatar(painter, center, radius, name, true, None, textures, loading);
         return;
     }
 
@@ -821,7 +826,11 @@ pub(super) fn paint_user_avatar(
                     sub_r,
                     m_name,
                     false,
-                    if m_url.is_empty() { None } else { Some(m_url.as_str()) },
+                    if m_url.is_empty() {
+                        None
+                    } else {
+                        Some(m_url.as_str())
+                    },
                     textures,
                     loading,
                 );
@@ -842,7 +851,11 @@ pub(super) fn paint_user_avatar(
                     sub_r,
                     m_name,
                     false,
-                    if m_url.is_empty() { None } else { Some(m_url.as_str()) },
+                    if m_url.is_empty() {
+                        None
+                    } else {
+                        Some(m_url.as_str())
+                    },
                     textures,
                     loading,
                 );
@@ -881,7 +894,11 @@ pub(super) fn paint_user_avatar(
                 sub_r,
                 m_name,
                 false,
-                if m_url.is_empty() { None } else { Some(m_url.as_str()) },
+                if m_url.is_empty() {
+                    None
+                } else {
+                    Some(m_url.as_str())
+                },
                 textures,
                 loading,
             );
@@ -896,7 +913,11 @@ pub(super) fn paint_user_avatar(
                     sub_r,
                     m_name,
                     false,
-                    if m_url.is_empty() { None } else { Some(m_url.as_str()) },
+                    if m_url.is_empty() {
+                        None
+                    } else {
+                        Some(m_url.as_str())
+                    },
                     textures,
                     loading,
                 );
@@ -1069,12 +1090,7 @@ pub(super) fn draw_icon_user_plus(
 }
 
 /// Draw a crisp diagonal vector pencil (avoids missing `✎` glyph boxes across system fonts).
-pub(super) fn draw_icon_pencil(
-    painter: &egui::Painter,
-    center: Pos2,
-    size: f32,
-    color: Color32,
-) {
+pub(super) fn draw_icon_pencil(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     let r = (size * 0.38).max(3.0);
     let sw = (size * 0.13).clamp(1.2, 2.0);
     let tip = Pos2::new(center.x - r * 0.85, center.y + r * 0.85);
@@ -1088,12 +1104,7 @@ pub(super) fn draw_icon_pencil(
 }
 
 /// Draw a crisp filled right-pointing play triangle (avoids missing `▶` glyph boxes).
-pub(super) fn draw_icon_play(
-    painter: &egui::Painter,
-    center: Pos2,
-    size: f32,
-    color: Color32,
-) {
+pub(super) fn draw_icon_play(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     let r = (size * 0.38).max(3.5);
     let pts = vec![
         Pos2::new(center.x - r * 0.55, center.y - r * 0.85),
@@ -1104,12 +1115,7 @@ pub(super) fn draw_icon_play(
 }
 
 /// Draw a crisp vector pause icon (two vertical bars).
-pub(super) fn draw_icon_pause(
-    painter: &egui::Painter,
-    center: Pos2,
-    size: f32,
-    color: Color32,
-) {
+pub(super) fn draw_icon_pause(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     let bar_w = (size * 0.18).clamp(2.0, 4.0);
     let bar_h = (size * 0.65).max(6.0);
     let gap = (size * 0.22).max(3.0);
@@ -1120,16 +1126,14 @@ pub(super) fn draw_icon_pause(
 }
 
 /// Draw a crisp vector clock icon (avoids missing `🕒` glyph boxes).
-pub(super) fn draw_icon_clock(
-    painter: &egui::Painter,
-    center: Pos2,
-    size: f32,
-    color: Color32,
-) {
+pub(super) fn draw_icon_clock(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     let r = (size * 0.40).max(4.5);
     let sw = (size * 0.10).clamp(1.2, 1.8);
     painter.circle_stroke(center, r, Stroke::new(sw, color));
-    painter.line_segment([center, Pos2::new(center.x, center.y - r * 0.52)], Stroke::new(sw, color));
+    painter.line_segment(
+        [center, Pos2::new(center.x, center.y - r * 0.52)],
+        Stroke::new(sw, color),
+    );
     painter.line_segment(
         [center, Pos2::new(center.x + r * 0.42, center.y + r * 0.18)],
         Stroke::new(sw, color),
@@ -1137,12 +1141,7 @@ pub(super) fn draw_icon_clock(
 }
 
 /// Draw a crisp vector warning triangle with exclamation mark (avoids missing `⚠` glyph boxes).
-pub(super) fn draw_icon_warning(
-    painter: &egui::Painter,
-    center: Pos2,
-    size: f32,
-    color: Color32,
-) {
+pub(super) fn draw_icon_warning(painter: &egui::Painter, center: Pos2, size: f32, color: Color32) {
     let r = (size * 0.44).max(4.5);
     let sw = (size * 0.11).clamp(1.2, 1.8);
     let top = Pos2::new(center.x, center.y - r * 0.85);
@@ -1470,7 +1469,8 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
     // 2. Bundled Vietnamese sans-serif (Regular + SemiBold) so diacritics & bold headings
     /// render identically on every OS. System fonts below are only an optional override.
     const BUNDLED_SANS: &[u8] = include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf");
-    const BUNDLED_SANS_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf");
+    const BUNDLED_SANS_SEMIBOLD: &[u8] =
+        include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf");
     fonts.font_data.insert(
         "bundled_sans".to_owned(),
         egui::FontData::from_static(BUNDLED_SANS),

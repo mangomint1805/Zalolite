@@ -244,7 +244,11 @@ impl ChatMessage {
         if self.link_title.as_deref() == Some("sendBubbleMessage") {
             return None;
         }
-        if self.link_url.as_deref().is_some_and(|u| !u.trim().is_empty()) {
+        if self
+            .link_url
+            .as_deref()
+            .is_some_and(|u| !u.trim().is_empty())
+        {
             return None;
         }
         let banner_thumb = self
@@ -631,7 +635,6 @@ pub fn can_edit_message(msg: &ChatMessage, now_ms: i64) -> bool {
     let age_ms = now_ms.saturating_sub(msg.ts);
     age_ms >= 0 && age_ms <= EDIT_WINDOW_SECS * 1000
 }
-
 
 /// Tin nhắn tự xoá (disappearing messages) — client-side local-only.
 // Tham chiếu hành vi Zalo PC (`MSG_VANISH`, TTL picker, `expireOn` cột TTLItem):
@@ -2709,7 +2712,10 @@ fn probe_video_metadata(path: &std::path::Path, bytes: &[u8]) -> (u64, u32, u32)
             let mut nums = txt.lines().filter_map(|l| l.trim().parse::<f64>().ok());
             let w = nums.next().map(|v| v as u32).unwrap_or(0);
             let h = nums.next().map(|v| v as u32).unwrap_or(0);
-            let dur = nums.next().map(|v| (v * 1000.0).max(0.0) as u64).unwrap_or(0);
+            let dur = nums
+                .next()
+                .map(|v| (v * 1000.0).max(0.0) as u64)
+                .unwrap_or(0);
             if w > 0 || h > 0 || dur > 0 {
                 return (
                     dur,
@@ -2729,21 +2735,19 @@ fn generate_video_thumbnail_jpeg(
 ) -> Option<Vec<u8>> {
     for ss in ["00:00:00.5", "0"] {
         let mut cmd = std::process::Command::new("ffmpeg");
-        cmd.args(["-y", "-ss", ss, "-i"])
-            .arg(video_path)
-            .args([
-                "-vframes",
-                "1",
-                "-vf",
-                "scale=640:-2",
-                "-f",
-                "image2",
-                "-vcodec",
-                "mjpeg",
-                "-q:v",
-                "4",
-                "pipe:1",
-            ]);
+        cmd.args(["-y", "-ss", ss, "-i"]).arg(video_path).args([
+            "-vframes",
+            "1",
+            "-vf",
+            "scale=640:-2",
+            "-f",
+            "image2",
+            "-vcodec",
+            "mjpeg",
+            "-q:v",
+            "4",
+            "pipe:1",
+        ]);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -2756,7 +2760,11 @@ fn generate_video_thumbnail_jpeg(
         }
     }
 
-    let (tw, th) = if height > width { (270u32, 480u32) } else { (480u32, 270u32) };
+    let (tw, th) = if height > width {
+        (270u32, 480u32)
+    } else {
+        (480u32, 270u32)
+    };
     let mut img = image::RgbImage::from_pixel(tw, th, image::Rgb([24, 30, 42]));
     let cx = (tw / 2) as i32;
     let cy = (th / 2) as i32;
@@ -2773,7 +2781,10 @@ fn generate_video_thumbnail_jpeg(
     }
     let mut buf = Vec::new();
     image::DynamicImage::ImageRgb8(img)
-        .write_to(&mut std::io::Cursor::new(&mut buf), image::ImageFormat::Jpeg)
+        .write_to(
+            &mut std::io::Cursor::new(&mut buf),
+            image::ImageFormat::Jpeg,
+        )
         .ok()?;
     Some(buf)
 }
@@ -2812,12 +2823,21 @@ async fn upload_video_thumbnail(
         s.common_params()
     );
     let up_raw = s
-        .post_multipart(&url, "chunkContent", "video_thumb.jpg", "image/jpeg", jpeg_bytes)
+        .post_multipart(
+            &url,
+            "chunkContent",
+            "video_thumb.jpg",
+            "image/jpeg",
+            jpeg_bytes,
+        )
         .await
         .ok()?;
     let dec = s.maybe_decrypt(up_raw, s.session_key_bytes()).await;
     let data_node = dec.get("data").unwrap_or(&dec);
-    pick_str(data_node, &["normalUrl", "thumbUrl", "hdUrl", "oriUrl", "url"])
+    pick_str(
+        data_node,
+        &["normalUrl", "thumbUrl", "hdUrl", "oriUrl", "url"],
+    )
 }
 
 pub(crate) fn build_native_video_forward_params(
@@ -5161,14 +5181,9 @@ pub(crate) fn quote_preview_text(quoted: &ChatMessage) -> String {
                 .as_deref()
                 .is_some_and(is_zalo_photo_cdn_url)));
     if is_photo_like {
-        let cap = clean_media_quote_caption(Some(raw_text), false, &["Hình ảnh", "Photo"])
-            .or_else(|| {
-                clean_media_quote_caption(
-                    quoted.link_desc.as_deref(),
-                    true,
-                    &["Hình ảnh", "Photo"],
-                )
-            });
+        let cap = clean_media_quote_caption(Some(raw_text), false, &["Hình ảnh", "Photo"]).or_else(
+            || clean_media_quote_caption(quoted.link_desc.as_deref(), true, &["Hình ảnh", "Photo"]),
+        );
         return format_media_quote_label("[Hình ảnh]", Some("[Photo]"), cap);
     }
     if quoted.kind == crate::message_model::MessageKind::File
@@ -5176,7 +5191,8 @@ pub(crate) fn quote_preview_text(quoted: &ChatMessage) -> String {
         || raw_text == "[Tập tin]"
         || raw_text.starts_with("[Tập tin] ")
     {
-        if raw_text.starts_with("[Tập tin] ") && !raw_text.to_ascii_lowercase().contains("renewmedia")
+        if raw_text.starts_with("[Tập tin] ")
+            && !raw_text.to_ascii_lowercase().contains("renewmedia")
         {
             return raw_text.to_string();
         }
@@ -5326,10 +5342,11 @@ fn resolve_quote_text(q: &Value) -> Option<String> {
         .and_then(|o| quote_attach_str(o, &["action"]))
         .unwrap_or_default()
         .to_ascii_lowercase();
-    let attach_title_raw = meta_obj.and_then(|o| quote_attach_str(o, &["fileName", "name", "title"]));
-    let attach_desc_raw = link_desc
-        .as_deref()
-        .or_else(|| meta_obj.and_then(|o| quote_attach_str(o, &["description", "caption", "desc"])));
+    let attach_title_raw =
+        meta_obj.and_then(|o| quote_attach_str(o, &["fileName", "name", "title"]));
+    let attach_desc_raw = link_desc.as_deref().or_else(|| {
+        meta_obj.and_then(|o| quote_attach_str(o, &["description", "caption", "desc"]))
+    });
 
     if matches!(q_type.as_str(), "chat.undo" | "undo") {
         return Some("[Tin nhắn đã thu hồi]".to_string());
@@ -5431,7 +5448,8 @@ fn resolve_quote_text(q: &Value) -> Option<String> {
                 return Some(msg.to_string());
             }
         }
-        let title_for_file = meta_obj.and_then(|o| quote_attach_str(o, &["fileName", "name", "title"]));
+        let title_for_file =
+            meta_obj.and_then(|o| quote_attach_str(o, &["fileName", "name", "title"]));
         let owned_param_name = meta_obj
             .and_then(|o| o.get("params"))
             .and_then(parse_embedded_json)
@@ -5477,22 +5495,19 @@ fn resolve_quote_text(q: &Value) -> Option<String> {
 
     let is_oa_or_poll = matches!(
         q_type.as_str(),
-        "chat.webcontent"
-            | "chat.webcontent.v2"
-            | "chat.ecard"
-            | "chat.list.action"
-            | "group.poll"
+        "chat.webcontent" | "chat.webcontent.v2" | "chat.ecard" | "chat.list.action" | "group.poll"
     );
     if is_oa_or_poll {
         if let Some(msg) = raw_msg_str {
             return Some(msg);
         }
         if let Some(card) = extract_oa_rich_card(&q_type, meta_val) {
-            if let Some(t) = card
-                .title
-                .or(card.description)
-                .or_else(|| card.items.into_iter().find(|it| !it.title.is_empty()).map(|it| it.title))
-            {
+            if let Some(t) = card.title.or(card.description).or_else(|| {
+                card.items
+                    .into_iter()
+                    .find(|it| !it.title.is_empty())
+                    .map(|it| it.title)
+            }) {
                 return Some(t);
             }
         }
@@ -5522,18 +5537,19 @@ fn resolve_quote_text(q: &Value) -> Option<String> {
     ) || has_photo_media_url;
     if is_photo_quote {
         let cap = clean_media_quote_caption(raw_msg_str.as_deref(), false, &["Hình ảnh", "Photo"])
-            .or_else(|| {
-                clean_media_quote_caption(attach_desc_raw, true, &["Hình ảnh", "Photo"])
-            })
-            .or_else(|| {
-                clean_media_quote_caption(attach_title_raw, true, &["Hình ảnh", "Photo"])
-            });
+            .or_else(|| clean_media_quote_caption(attach_desc_raw, true, &["Hình ảnh", "Photo"]))
+            .or_else(|| clean_media_quote_caption(attach_title_raw, true, &["Hình ảnh", "Photo"]));
         return Some(format_media_quote_label("[Hình ảnh]", Some("[Photo]"), cap));
     }
 
     if let Some(o) = meta_obj {
         if o.get("action").and_then(Value::as_str) == Some("rtf") {
-            if let Some(title) = o.get("title").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()) {
+            if let Some(title) = o
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
                 if let Some(params_s) = o.get("params").and_then(Value::as_str) {
                     let formatted = format_incoming_zalo_rtf(title, params_s);
                     if !formatted.trim().is_empty() {
@@ -5594,23 +5610,35 @@ pub(crate) fn extract_quote_thumb_url(q: &Value) -> Option<(String, bool)> {
     let q_type = normalize_quote_type(q_obj);
     if matches!(
         q_type.as_str(),
-        "chat.undo" | "undo" | "chat.deleted" | "chat.vanish" | "chat.sticker" | "sticker"
-            | "chat.voice" | "voice" | "chat.file" | "file" | "share.file"
+        "chat.undo"
+            | "undo"
+            | "chat.deleted"
+            | "chat.vanish"
+            | "chat.sticker"
+            | "sticker"
+            | "chat.voice"
+            | "voice"
+            | "chat.file"
+            | "file"
+            | "share.file"
     ) {
         return None;
     }
-    let attach_val = q_obj.get("attach").and_then(parse_embedded_json).or_else(|| {
-        q_obj
-            .get("msg")
-            .or_else(|| q_obj.get("content"))
-            .and_then(|v| {
-                if v.is_object() || v.is_array() {
-                    Some(v.clone())
-                } else {
-                    parse_embedded_json(v)
-                }
-            })
-    })?;
+    let attach_val = q_obj
+        .get("attach")
+        .and_then(parse_embedded_json)
+        .or_else(|| {
+            q_obj
+                .get("msg")
+                .or_else(|| q_obj.get("content"))
+                .and_then(|v| {
+                    if v.is_object() || v.is_array() {
+                        Some(v.clone())
+                    } else {
+                        parse_embedded_json(v)
+                    }
+                })
+        })?;
     if extract_sticker_info(&attach_val).is_some() || quote_has_voice_params(&attach_val) {
         return None;
     }
@@ -5662,7 +5690,10 @@ fn merge_reply_metadata(existing: &mut ChatMessage, incoming: &ChatMessage) {
         && !is_missing_or_raw_quote_text(incoming.reply_to_text.as_deref())
     {
         if existing.reply_to_id.is_none() || incoming.reply_to_id.is_some() {
-            existing.reply_to_id = incoming.reply_to_id.clone().or_else(|| existing.reply_to_id.clone());
+            existing.reply_to_id = incoming
+                .reply_to_id
+                .clone()
+                .or_else(|| existing.reply_to_id.clone());
         }
         if existing.reply_to_sender.is_none() || incoming.reply_to_sender.is_some() {
             existing.reply_to_sender = incoming
@@ -5691,11 +5722,11 @@ pub(crate) fn repair_thread_quote_replies(messages: &mut [ChatMessage]) {
             msg.reply_to_text = None;
         }
         if is_missing_or_raw_quote_text(msg.reply_to_text.as_deref()) {
-            let wire_q = msg
-                .wire_ref
-                .fields
-                .get("quote")
-                .or_else(|| msg.history_source.as_ref().and_then(|v| v.pointer("/meta/quote")));
+            let wire_q = msg.wire_ref.fields.get("quote").or_else(|| {
+                msg.history_source
+                    .as_ref()
+                    .and_then(|v| v.pointer("/meta/quote"))
+            });
             if let Some(q) = wire_q {
                 let (q_id, q_sender, q_text) = extract_quote_reply_fields(q);
                 if msg.reply_to_id.is_none() {
@@ -6143,7 +6174,6 @@ pub fn text_emoticons_to_emoji(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-
 /// Special reaction code sent to clear all of our own reactions on a message (`rType = -1`, `rIcon = ""`).
 pub const CLEAR_REACTION_CODE: &str = "/-remove";
 
@@ -6454,7 +6484,10 @@ pub async fn recall_message(
         if st < 0 {
             crate::logger::log_error(
                 "chat::recall_message",
-                &format!("rejected msgId={} group={is_group} status={st} resp={dec}", msg.id),
+                &format!(
+                    "rejected msgId={} group={is_group} status={st} resp={dec}",
+                    msg.id
+                ),
             );
             anyhow::bail!("máy chủ từ chối thu hồi (status={st})");
         }
@@ -7733,7 +7766,9 @@ fn extract_content_text(v: &Value) -> Option<String> {
                                 }
                             }
                         }
-                        Value::String(s) if s.trim().starts_with('{') || s.trim().starts_with('[') => {
+                        Value::String(s)
+                            if s.trim().starts_with('{') || s.trim().starts_with('[') =>
+                        {
                             if let Some(inner) = extract_content_text(nested) {
                                 if !inner.is_empty() {
                                     return Some(inner);
@@ -7863,8 +7898,8 @@ pub fn is_zalo_photo_cdn_url(url: &str) -> bool {
     }
     // Direct image file extensions anywhere (kể cả jxl/heic/avif Zalo dùng, #118)
     if [
-        ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".ico", ".jfif", ".tif", ".tiff",
-        ".tga", ".qoi", ".jxl", ".heic", ".heif", ".avif", ".svg",
+        ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".ico", ".jfif", ".tif", ".tiff", ".tga",
+        ".qoi", ".jxl", ".heic", ".heif", ".avif", ".svg",
     ]
     .iter()
     .any(|ext| path_part.ends_with(ext))
@@ -7997,7 +8032,10 @@ pub fn resolve_attachment_file_name(title: Option<&str>, text: &str, url: &str) 
 
 pub(crate) fn is_video_file_extension(ext: &str) -> bool {
     matches!(
-        ext.trim().trim_start_matches('.').to_ascii_lowercase().as_str(),
+        ext.trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase()
+            .as_str(),
         "mp4" | "mov" | "mkv" | "webm" | "avi"
     )
 }
@@ -8027,15 +8065,20 @@ fn extract_link_info(
             // href là chính, nhưng nhiều payload ảnh/video chỉ có normalUrl/hdUrl/oriUrl/url/videoUrl
             // hoặc mỗi thumb (#118) — fallback theo thứ tự để không mất URL.
             let href = [
-                "href", "normalUrl", "hdUrl", "oriUrl", "url", "videoUrl", "playUrl", "thumb",
+                "href",
+                "normalUrl",
+                "hdUrl",
+                "oriUrl",
+                "url",
+                "videoUrl",
+                "playUrl",
+                "thumb",
                 "hd",
             ]
             .iter()
             .filter_map(|k| o.get(*k).and_then(Value::as_str))
             .map(str::trim)
-            .find(|h| {
-                !h.is_empty() && (h.starts_with("http://") || h.starts_with("https://"))
-            })
+            .find(|h| !h.is_empty() && (h.starts_with("http://") || h.starts_with("https://")))
             .map(str::to_string);
             let Some(url) = href else {
                 return (None, None, None, None, None);
@@ -8183,8 +8226,7 @@ fn parse_embedded_json(v: &Value) -> Option<Value> {
         Value::Object(_) | Value::Array(_) => Some(v.clone()),
         Value::String(s) => {
             let t = s.trim();
-            if (t.starts_with('{') && t.ends_with('}'))
-                || (t.starts_with('[') && t.ends_with(']'))
+            if (t.starts_with('{') && t.ends_with('}')) || (t.starts_with('[') && t.ends_with(']'))
             {
                 serde_json::from_str::<Value>(t).ok()
             } else {
@@ -8215,9 +8257,7 @@ fn pick_action_url(o: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<
     keys.iter()
         .filter_map(|k| o.get(*k).and_then(Value::as_str))
         .map(str::trim)
-        .find(|s| {
-            s.starts_with("http://") || s.starts_with("https://") || s.starts_with("zalo://")
-        })
+        .find(|s| s.starts_with("http://") || s.starts_with("https://") || s.starts_with("zalo://"))
         .map(str::to_string)
 }
 
@@ -8376,7 +8416,10 @@ fn build_oa_list_card(arr: &[Value]) -> Option<OaRichCard> {
 }
 
 /// Extract structured OA / MiniApp / ZInstant / ECard rich card metadata from a Zalo wire payload.
-pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Value>) -> Option<OaRichCard> {
+pub(crate) fn extract_oa_rich_card(
+    msg_type: &str,
+    raw_content_val: Option<&Value>,
+) -> Option<OaRichCard> {
     let raw = raw_content_val?;
     let parsed = parse_embedded_json(raw)?;
 
@@ -8416,10 +8459,7 @@ pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Valu
     let meta_val = zinstant_val.as_ref().or(params_val.as_ref());
 
     if msg_type == "chat.ecard" {
-        let ecard_type = obj
-            .get("type")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
+        let ecard_type = obj.get("type").and_then(Value::as_str).unwrap_or_default();
         if ecard_type == "7" || ecard_type == "client.onboarding" {
             return None;
         }
@@ -8471,7 +8511,8 @@ pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Valu
         }
     }
 
-    let has_http_href = pick_http_url(obj, &["href", "normalUrl", "hdUrl", "oriUrl", "url"]).is_some();
+    let has_http_href =
+        pick_http_url(obj, &["href", "normalUrl", "hdUrl", "oriUrl", "url"]).is_some();
     let banner_thumb = pick_http_url(
         obj,
         &["thumb", "thumbUrl", "image", "banner", "cover", "icon"],
@@ -8521,7 +8562,9 @@ pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Valu
     }
 
     let is_miniapp = action_str.contains("miniapp")
-        || url.as_deref().is_some_and(|u| u.starts_with("zalo://") || u.contains("mini.zalo.me"))
+        || url
+            .as_deref()
+            .is_some_and(|u| u.starts_with("zalo://") || u.contains("mini.zalo.me"))
         || meta_val
             .and_then(Value::as_object)
             .is_some_and(|m| m.contains_key("appId") || m.contains_key("miniAppId"));
@@ -8653,9 +8696,9 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         if link_thumb.is_none() {
             link_thumb = link_url.clone();
         }
-        let is_raw_token_title = link_title.as_deref().is_some_and(|t| {
-            t.len() > 20 && !t.contains(' ') && !t.contains('.')
-        });
+        let is_raw_token_title = link_title
+            .as_deref()
+            .is_some_and(|t| t.len() > 20 && !t.contains(' ') && !t.contains('.'));
         if link_title.is_none() || is_raw_token_title {
             link_title = Some("Video".to_string());
         }
@@ -9007,9 +9050,7 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     } else if is_file_msg {
         crate::message_model::MessageKind::File
     } else if msg_type == "chat.list.action"
-        || oa_card
-            .as_ref()
-            .is_some_and(|c| c.card_type == "oa_list")
+        || oa_card.as_ref().is_some_and(|c| c.card_type == "oa_list")
     {
         crate::message_model::MessageKind::Action
     } else if matches!(
@@ -11567,7 +11608,8 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
             crate::logger::log_sync(&format!(
                 "ctrl transfer_sync2: act={act} sync={sid_log} status={st_log:?} batchType={bt_log:?} err={err_log:?} isLast={last_log:?} has_url={has_url}"
             ));
-        } else if matches!(act_type, "transfer_msg" | "syncmsgmb") && act != "transfer_after_login" {
+        } else if matches!(act_type, "transfer_msg" | "syncmsgmb") && act != "transfer_after_login"
+        {
             let ua_log = parsed_data
                 .get("user_action")
                 .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
@@ -11883,11 +11925,7 @@ pub async fn leave_group(s: &Session, grid: &str, silent: bool) -> Result<Value>
         "language": "vi"
     });
     let params = s.encoded_params(&body)?;
-    let url = format!(
-        "{}/api/group/leave?{}",
-        s.domains.group,
-        s.common_params()
-    );
+    let url = format!("{}/api/group/leave?{}", s.domains.group, s.common_params());
     let resp = s.post_form(&url, format!("params={params}")).await?;
     let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
     if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {

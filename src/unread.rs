@@ -349,9 +349,9 @@ pub fn is_muted_state(
         return false;
     }
     let has_expired_settings = !muted_threads.is_empty()
-        && muted_threads
-            .iter()
-            .any(|(k, &u)| !is_mute_until_active(u, now_unix) && mute_key_matches(k, thread_id, is_group));
+        && muted_threads.iter().any(|(k, &u)| {
+            !is_mute_until_active(u, now_unix) && mute_key_matches(k, thread_id, is_group)
+        });
     !has_expired_settings
 }
 
@@ -706,7 +706,6 @@ pub fn extract_mute_map(data: &Value, now_unix: i64) -> Option<HashMap<String, i
     }
     Some(map)
 }
-
 
 /// Complete read-only manual-mark snapshot. No conversations are created by this adapter.
 #[derive(Debug, Clone, PartialEq, Eq)]

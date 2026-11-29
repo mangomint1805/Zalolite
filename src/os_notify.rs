@@ -88,8 +88,7 @@ fn dispatch(title: &str, body: &str, linux_icon: &str, mac_sound: Option<&str>) 
         // even doubled `''` escaping is fragile against smart-quote/encoding
         // edge cases (`’; Start-Process calc; ’x`). The script below contains
         // no interpolated text; it reads the literal values from the environment.
-        let ps_script =
-            "Add-Type -AssemblyName System.Windows.Forms; \
+        let ps_script = "Add-Type -AssemblyName System.Windows.Forms; \
              $n = New-Object System.Windows.Forms.NotifyIcon; \
              $n.Icon = [System.Drawing.SystemIcons]::Information; \
              $n.BalloonTipTitle = $env:CTDOZLITE_NOTIFY_TITLE; \

@@ -840,7 +840,11 @@ fn init_message_base(
             attributed = attributed.saturating_add(*cnt);
             attributed_live_used = attributed_live_used.saturating_add(live_for_sender.min(*cnt));
             if rem > 0 {
-                *by_sender.entry(sender.clone()).or_default().entry(kind).or_default() += rem;
+                *by_sender
+                    .entry(sender.clone())
+                    .or_default()
+                    .entry(kind)
+                    .or_default() += rem;
             }
         }
         let remaining_live = initial_live_totals
@@ -848,7 +852,10 @@ fn init_message_base(
             .copied()
             .unwrap_or(0)
             .saturating_sub(attributed_live_used);
-        let unattributed = s.count.saturating_sub(attributed).saturating_sub(remaining_live);
+        let unattributed = s
+            .count
+            .saturating_sub(attributed)
+            .saturating_sub(remaining_live);
         if unattributed > 0 {
             *by_sender
                 .entry(String::new())
@@ -948,10 +955,9 @@ impl ReactionInbox {
             };
             let before = total_count(&msg.reaction_summaries);
             let (totals, per_sender, cleared_senders) = effective_counts(&self.events[&key]);
-            let base = self
-                .bases
-                .entry(key.clone())
-                .or_insert_with(|| init_message_base(&msg.reaction_summaries, &totals, &per_sender));
+            let base = self.bases.entry(key.clone()).or_insert_with(|| {
+                init_message_base(&msg.reaction_summaries, &totals, &per_sender)
+            });
             apply_cleared_senders_to_base(base, &cleared_senders);
             let mut summaries: Vec<ReactionSummary> = Vec::new();
             let mut kinds: std::collections::BTreeSet<i32> = totals.keys().copied().collect();
@@ -1011,7 +1017,6 @@ impl ReactionInbox {
         self.apply_to(messages)
     }
 }
-
 
 /// Persist source and capture watermark independently of the transient network-fresh bit.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

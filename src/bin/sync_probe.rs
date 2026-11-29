@@ -31,7 +31,10 @@ async fn main() -> Result<()> {
         println!("    - {} ({}, group={})", t.name, t.id, t.is_group);
     }
     let partitions = zalo_rust::chat::resolve_thread_partitions(&s, &threads).await;
-    println!("✓ globalId partitions ({}): {partitions:?}", partitions.len());
+    println!(
+        "✓ globalId partitions ({}): {partitions:?}",
+        partitions.len()
+    );
 
     // Mở session V2 + gửi 590 với partition thật.
     let sync_id = zalo_rust::chat::wake_phone_sync_v2(&s).await?;
@@ -123,8 +126,14 @@ async fn main() -> Result<()> {
     }
     println!("\n=== KẾT QUẢ ===");
     println!("  Tổng events sync (kể cả cũ): {saw_any_sync}");
-    println!("  Phone phản hồi sync MỚI (status/confirm): {}", if saw_status { "CÓ ✓" } else { "KHÔNG ✗" });
-    println!("  Phone gửi batch cho sync MỚI: {}", if saw_batch { "CÓ ✓" } else { "KHÔNG ✗" });
+    println!(
+        "  Phone phản hồi sync MỚI (status/confirm): {}",
+        if saw_status { "CÓ ✓" } else { "KHÔNG ✗" }
+    );
+    println!(
+        "  Phone gửi batch cho sync MỚI: {}",
+        if saw_batch { "CÓ ✓" } else { "KHÔNG ✗" }
+    );
     if !saw_status && !saw_batch {
         println!("  → Phone không phản ứng gì với 590. Payload còn sai chỗ nào đó.");
     }

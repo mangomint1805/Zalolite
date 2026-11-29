@@ -45,16 +45,29 @@ pub struct ScriptEvent {
 
 impl ScriptEvent {
     pub fn manual() -> Self {
-        Self { kind: "manual".into(), ..Default::default() }
+        Self {
+            kind: "manual".into(),
+            ..Default::default()
+        }
     }
     pub fn test() -> Self {
-        Self { kind: "test".into(), ..Default::default() }
+        Self {
+            kind: "test".into(),
+            ..Default::default()
+        }
     }
     pub fn interval() -> Self {
-        Self { kind: "interval".into(), ..Default::default() }
+        Self {
+            kind: "interval".into(),
+            ..Default::default()
+        }
     }
     pub fn message(text: &str, sender: &str) -> Self {
-        Self { kind: "message".into(), msg_text: text.to_string(), msg_sender: sender.to_string() }
+        Self {
+            kind: "message".into(),
+            msg_text: text.to_string(),
+            msg_sender: sender.to_string(),
+        }
     }
 }
 
@@ -85,7 +98,10 @@ pub fn parse_trigger(trigger: &str, trigger_arg: &str) -> TriggerKind {
         return TriggerKind::OnInterval(n.max(1));
     }
     if let Some(rest) = t.strip_prefix("on_keyword") {
-        let mut kw = rest.trim_start_matches([':', '=', '_', ' ']).trim().to_string();
+        let mut kw = rest
+            .trim_start_matches([':', '=', '_', ' '])
+            .trim()
+            .to_string();
         if kw.is_empty() {
             kw = trigger_arg.trim().to_string();
         }
@@ -192,42 +208,45 @@ fn build_engine(
     {
         let db = db_path.clone();
         let threads = threads.clone();
-        engine.register_fn(
-            "get_messages",
-            move |tid: &str, limit: i64| -> Array {
-                let lim = limit.clamp(1, 200) as usize;
-                let mut rows: Vec<(i64, String, String, String, bool)> = Vec::new();
-                if let Ok(store) = crate::store::MessageStore::open(&db) {
-                    if let Ok(all) = store.messages_for_all(tid) {
-                        for m in all {
-                            rows.push((m.ts, m.msg_id, m.sender_name, m.text, m.is_outgoing));
-                        }
+        engine.register_fn("get_messages", move |tid: &str, limit: i64| -> Array {
+            let lim = limit.clamp(1, 200) as usize;
+            let mut rows: Vec<(i64, String, String, String, bool)> = Vec::new();
+            if let Ok(store) = crate::store::MessageStore::open(&db) {
+                if let Ok(all) = store.messages_for_all(tid) {
+                    for m in all {
+                        rows.push((m.ts, m.msg_id, m.sender_name, m.text, m.is_outgoing));
                     }
                 }
-                if let Some(t) = threads.iter().find(|t| t.id == tid) {
-                    for m in &t.messages {
-                        if m.id.is_empty() || !rows.iter().any(|(_, id, _, _, _)| *id == m.id) {
-                            rows.push((m.ts, m.id.clone(), m.sender.clone(), m.text.clone(), m.is_outgoing));
-                        }
+            }
+            if let Some(t) = threads.iter().find(|t| t.id == tid) {
+                for m in &t.messages {
+                    if m.id.is_empty() || !rows.iter().any(|(_, id, _, _, _)| *id == m.id) {
+                        rows.push((
+                            m.ts,
+                            m.id.clone(),
+                            m.sender.clone(),
+                            m.text.clone(),
+                            m.is_outgoing,
+                        ));
                     }
                 }
-                rows.sort_by_key(|(ts, _, _, _, _)| *ts);
-                rows.into_iter()
-                    .rev()
-                    .take(lim)
-                    .rev()
-                    .map(|(ts, id, sender, text, outgoing)| {
-                        let mut map = Map::new();
-                        map.insert("id".into(), Dynamic::from(id));
-                        map.insert("sender".into(), Dynamic::from(sender));
-                        map.insert("text".into(), Dynamic::from(text));
-                        map.insert("ts".into(), Dynamic::from(ts));
-                        map.insert("outgoing".into(), Dynamic::from(outgoing));
-                        Dynamic::from(map)
-                    })
-                    .collect()
-            },
-        );
+            }
+            rows.sort_by_key(|(ts, _, _, _, _)| *ts);
+            rows.into_iter()
+                .rev()
+                .take(lim)
+                .rev()
+                .map(|(ts, id, sender, text, outgoing)| {
+                    let mut map = Map::new();
+                    map.insert("id".into(), Dynamic::from(id));
+                    map.insert("sender".into(), Dynamic::from(sender));
+                    map.insert("text".into(), Dynamic::from(text));
+                    map.insert("ts".into(), Dynamic::from(ts));
+                    map.insert("outgoing".into(), Dynamic::from(outgoing));
+                    Dynamic::from(map)
+                })
+                .collect()
+        });
     }
     // ── get_note / set_note ──
     {
@@ -308,7 +327,10 @@ fn build_engine(
                 "peak_hour".into(),
                 Dynamic::from(st.peak_hour.map(|h| h as i64).unwrap_or(-1)),
             );
-            map.insert("peak_hour_count".into(), Dynamic::from(st.peak_hour_count as i64));
+            map.insert(
+                "peak_hour_count".into(),
+                Dynamic::from(st.peak_hour_count as i64),
+            );
             map.insert(
                 "top_senders".into(),
                 Dynamic::from(
@@ -323,23 +345,23 @@ fn build_engine(
         });
     }
     {
-        engine.register_fn(
-            "send_queued",
-            move |tid: &str, text: &str| -> bool {
-                let t = text.trim();
-                if t.is_empty() {
-                    return false;
+        engine.register_fn("send_queued", move |tid: &str, text: &str| -> bool {
+            let t = text.trim();
+            if t.is_empty() {
+                return false;
+            }
+            let short: String = t.chars().take(2000).collect();
+            if let Ok(mut o) = outbox.lock() {
+                if o.len() < MAX_OUTBOX_PER_RUN {
+                    o.push(OutboxMsg {
+                        thread_id: tid.to_string(),
+                        text: short,
+                    });
+                    return true;
                 }
-                let short: String = t.chars().take(2000).collect();
-                if let Ok(mut o) = outbox.lock() {
-                    if o.len() < MAX_OUTBOX_PER_RUN {
-                        o.push(OutboxMsg { thread_id: tid.to_string(), text: short });
-                        return true;
-                    }
-                }
-                false
-            },
-        );
+            }
+            false
+        });
     }
     {
         engine.register_fn("toast", move |msg: &str| {
@@ -401,7 +423,11 @@ pub fn run_script(
     let ret: Dynamic = engine
         .eval_ast_with_scope(&mut scope, &ast)
         .map_err(|e| anyhow::anyhow!("lỗi chạy: {e}"))?;
-    let output = if ret.is_unit() { String::new() } else { ret.to_string() };
+    let output = if ret.is_unit() {
+        String::new()
+    } else {
+        ret.to_string()
+    };
     let out = ScriptRunOutput {
         output,
         outbox: outbox.lock().map(|o| o.clone()).unwrap_or_default(),
@@ -416,11 +442,19 @@ pub fn run_script(
             }
         }
         if !out.output.is_empty() {
-            let _ = store.push_script_log(thread_id, &script.name, "info", &format!("→ {}", out.output));
+            let _ = store.push_script_log(
+                thread_id,
+                &script.name,
+                "info",
+                &format!("→ {}", out.output),
+            );
         }
     }
     // Ghi mốc chạy cho script interval (worker dùng để tính tới hạn).
-    if matches!(parse_trigger(&script.trigger, &script.trigger_arg), TriggerKind::OnInterval(_)) {
+    if matches!(
+        parse_trigger(&script.trigger, &script.trigger_arg),
+        TriggerKind::OnInterval(_)
+    ) {
         if let Ok(mut store) = crate::store::MessageStore::open(db_path) {
             let now = crate::login::unix_now().to_string();
             let _ = store.thread_kv_set(thread_id, &last_run_key(script.id), &now);
@@ -503,9 +537,24 @@ if event_kind == "message" && event_sender != "" {
 /// Danh sách template kèm sẵn: (id, tên hiển thị, trigger mặc định, mô tả).
 pub fn builtin_templates() -> Vec<(&'static str, &'static str, &'static str, &'static str)> {
     vec![
-        ("tong-hop-ngay", "📊 Tổng hợp ngày", "manual", "Đếm tin + top người gửi + từ khóa hot → ghi note"),
-        ("nhac-deadline", "⏰ Nhắc deadline", "on_interval_60", "Quét tin chứa 'deadline/hạn' mỗi 60 phút → toast"),
-        ("chao-thanh-vien-moi", "👋 Chào thành viên mới", "on_message", "Tin đầu của người lạ → gửi chào 1 lần/người/ngày"),
+        (
+            "tong-hop-ngay",
+            "📊 Tổng hợp ngày",
+            "manual",
+            "Đếm tin + top người gửi + từ khóa hot → ghi note",
+        ),
+        (
+            "nhac-deadline",
+            "⏰ Nhắc deadline",
+            "on_interval_60",
+            "Quét tin chứa 'deadline/hạn' mỗi 60 phút → toast",
+        ),
+        (
+            "chao-thanh-vien-moi",
+            "👋 Chào thành viên mới",
+            "on_message",
+            "Tin đầu của người lạ → gửi chào 1 lần/người/ngày",
+        ),
     ]
 }
 

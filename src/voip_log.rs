@@ -288,7 +288,14 @@ pub fn describe_rtcp(rtcp: &[u8]) -> (String, bool) {
                 if b + 24 > end {
                     break;
                 }
-                let u32at = |o: usize| u32::from_be_bytes([rtcp[b + o], rtcp[b + o + 1], rtcp[b + o + 2], rtcp[b + o + 3]]);
+                let u32at = |o: usize| {
+                    u32::from_be_bytes([
+                        rtcp[b + o],
+                        rtcp[b + o + 1],
+                        rtcp[b + o + 2],
+                        rtcp[b + o + 3],
+                    ])
+                };
                 let cum = u32at(4) & 0x00FF_FFFF;
                 d.push_str(&format!(
                     ",blk[ssrc={:#010x},fl={},lost={},hi={},jit={},lsr={:#x},dlsr={}]",
@@ -448,7 +455,15 @@ impl WireLog {
     }
 
     /// Record an RTCP datagram (sent `">"` or received `"<"`). Returns true if it contains PLI/FIR.
-    pub fn rtcp(&mut self, dir: &str, via: Via, outer: u8, wire_len: usize, peer: &str, inner: &[u8]) -> bool {
+    pub fn rtcp(
+        &mut self,
+        dir: &str,
+        via: Via,
+        outer: u8,
+        wire_len: usize,
+        peer: &str,
+        inner: &[u8],
+    ) -> bool {
         let (desc, kf) = describe_rtcp(inner);
         if dir == "<" {
             self.max_wire_rx = self.max_wire_rx.max(wire_len);

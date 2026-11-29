@@ -156,9 +156,15 @@ pub async fn chat_completions(
 
 /// Blocking wrapper for the sync `LlmProvider` trait. Must be called
 /// outside an async runtime (GUI/TUI worker threads).
-pub fn chat_completions_blocking(ep: &LlmEndpoint, system: &str, user: &str) -> anyhow::Result<String> {
+pub fn chat_completions_blocking(
+    ep: &LlmEndpoint,
+    system: &str,
+    user: &str,
+) -> anyhow::Result<String> {
     if tokio::runtime::Handle::try_current().is_ok() {
-        anyhow::bail!("chat_completions_blocking gọi trong async runtime — dùng chat_completions().await");
+        anyhow::bail!(
+            "chat_completions_blocking gọi trong async runtime — dùng chat_completions().await"
+        );
     }
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -314,13 +320,19 @@ pub const VENDOR_REGISTRY: &[VendorDef] = &[
         name: "together",
         base_url: "https://api.together.xyz/v1",
         env_key: "TOGETHER_API_KEY",
-        models: &["meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8", "Qwen/Qwen3-235B-A22B-fp8"],
+        models: &[
+            "meta-llama/Llama-4-Maverick-17B-128E-Instruct-FP8",
+            "Qwen/Qwen3-235B-A22B-fp8",
+        ],
     },
     VendorDef {
         name: "fireworks",
         base_url: "https://api.fireworks.ai/inference/v1",
         env_key: "FIREWORKS_API_KEY",
-        models: &["accounts/fireworks/models/kimi-k2-instruct", "accounts/fireworks/models/glm-4-6"],
+        models: &[
+            "accounts/fireworks/models/kimi-k2-instruct",
+            "accounts/fireworks/models/glm-4-6",
+        ],
     },
     VendorDef {
         name: "deepinfra",
@@ -417,8 +429,7 @@ pub fn list_models() -> Vec<(String, String, String)> {
     if let Some(path) = opencode_config_path() {
         if let Ok(text) = std::fs::read_to_string(&path) {
             if let Ok(cfg) = serde_json::from_str::<OpencodeConfig>(&text) {
-                let mut provs: Vec<(&String, &OpencodeProvider)> =
-                    cfg.provider.iter().collect();
+                let mut provs: Vec<(&String, &OpencodeProvider)> = cfg.provider.iter().collect();
                 provs.sort_by_key(|(n, _)| n.as_str());
                 for (prov, p) in provs {
                     let url = p.options.base_url.trim().trim_end_matches('/').to_string();
@@ -467,7 +478,10 @@ pub fn opencode_model_info() -> Option<(String, String)> {
     if url.is_empty() {
         return None;
     }
-    Some((format!("{prov}/{id}"), url.trim_end_matches('/').to_string()))
+    Some((
+        format!("{prov}/{id}"),
+        url.trim_end_matches('/').to_string(),
+    ))
 }
 
 /// Provider glue: builds prompts from [`crate::group_llm::GroupContext`]
@@ -504,8 +518,14 @@ impl UnifiedProvider {
         }
     }
 
-    pub fn sys_and_user(&self, ctx: &crate::group_llm::GroupContext, q: Option<&str>) -> (String, String) {
-        let system = "Bạn là trợ lý tóm tắt và hỏi đáp hội thoại Zalo. Trả lời ngắn gọn, tiếng Việt.".to_string();
+    pub fn sys_and_user(
+        &self,
+        ctx: &crate::group_llm::GroupContext,
+        q: Option<&str>,
+    ) -> (String, String) {
+        let system =
+            "Bạn là trợ lý tóm tắt và hỏi đáp hội thoại Zalo. Trả lời ngắn gọn, tiếng Việt."
+                .to_string();
         let mut u = format!(
             "Hội thoại: {}\nGhi chú: {}\nThống kê: {}\n",
             ctx.thread_name, ctx.note, ctx.stats_summary

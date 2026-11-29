@@ -78,7 +78,10 @@ pub fn verify_asset_integrity(
 ) -> Result<(), String> {
     validate_asset_name(asset_name)?;
     if let Some(expected) = expected_sha256 {
-        let clean_expected = expected.trim().strip_prefix("sha256:").unwrap_or(expected.trim());
+        let clean_expected = expected
+            .trim()
+            .strip_prefix("sha256:")
+            .unwrap_or(expected.trim());
         if clean_expected.len() != 64 || !clean_expected.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err("Mã SHA-256 của gói cập nhật không hợp lệ".into());
         }
@@ -184,7 +187,10 @@ pub async fn download_release(
             return Err("Gói cập nhật tải về chưa hoàn tất".into());
         }
         if let Some(expected) = request.expected_sha256 {
-            let clean_expected = expected.trim().strip_prefix("sha256:").unwrap_or(expected.trim());
+            let clean_expected = expected
+                .trim()
+                .strip_prefix("sha256:")
+                .unwrap_or(expected.trim());
             let actual_hash = format!("{:x}", hasher.finalize());
             if !actual_hash.eq_ignore_ascii_case(clean_expected) {
                 return Err("Mã kiểm tra toàn vẹn SHA-256 không khớp".into());
@@ -546,14 +552,19 @@ pub fn parse_sha256sums_for_asset(sha256sums_text: &str, asset_name: &str) -> Op
             continue;
         }
         // Support BSD-style `SHA256 (filename) = <hash>`
-        if let Some(rest) = line.strip_prefix("SHA256 (").or_else(|| line.strip_prefix("sha256 ("))
+        if let Some(rest) = line
+            .strip_prefix("SHA256 (")
+            .or_else(|| line.strip_prefix("sha256 ("))
         {
             if let Some((fname, hash_part)) = rest.split_once(") =") {
                 let clean_fname = fname
                     .trim()
                     .trim_start_matches('*')
                     .trim_start_matches("./");
-                let base_fname = clean_fname.rsplit(['/', '\\']).next().unwrap_or(clean_fname);
+                let base_fname = clean_fname
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(clean_fname);
                 let hash = hash_part
                     .trim()
                     .strip_prefix("sha256:")
@@ -567,14 +578,19 @@ pub fn parse_sha256sums_for_asset(sha256sums_text: &str, asset_name: &str) -> Op
             }
         }
         let mut parts = line.split_whitespace();
-        let Some(raw_hash) = parts.next() else { continue };
+        let Some(raw_hash) = parts.next() else {
+            continue;
+        };
         let Some(fname) = parts.next() else { continue };
         let hash = raw_hash.strip_prefix("sha256:").unwrap_or(raw_hash);
         let clean_fname = fname
             .trim_matches(['`', '"', '\''])
             .trim_start_matches('*')
             .trim_start_matches("./");
-        let base_fname = clean_fname.rsplit(['/', '\\']).next().unwrap_or(clean_fname);
+        let base_fname = clean_fname
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(clean_fname);
         if (clean_fname == asset_name || base_fname == asset_name)
             && hash.len() == 64
             && hash.bytes().all(|b| b.is_ascii_hexdigit())

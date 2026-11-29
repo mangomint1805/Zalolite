@@ -159,13 +159,11 @@ impl ZaloGuiApp {
                         }
                     }
                     if total > 0 {
-                        let clear_btn = ui.add(
-                            egui::Button::new(
-                                RichText::new("✕ Bỏ thả cảm xúc")
-                                    .size(12.0)
-                                    .color(pal.danger_text),
-                            ),
-                        );
+                        let clear_btn = ui.add(egui::Button::new(
+                            RichText::new("✕ Bỏ thả cảm xúc")
+                                .size(12.0)
+                                .color(pal.danger_text),
+                        ));
                         if clear_btn.clicked() {
                             self.status_msg = "Đang bỏ thả cảm xúc…".into();
                             if let Some(tx) = WORKER_TX.get() {

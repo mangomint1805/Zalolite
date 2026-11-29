@@ -84,7 +84,10 @@ impl ParkedWindow {
             // small title-bar stub near the desktop corner. Park the stub off-screen instead.
             let mut parked = self.placement;
             parked.flags |= WPF_SETMINPOSITION;
-            parked.ptMinPosition = windows_sys::Win32::Foundation::POINT { x: -32000, y: -32000 };
+            parked.ptMinPosition = windows_sys::Win32::Foundation::POINT {
+                x: -32000,
+                y: -32000,
+            };
             parked.showCmd = SW_SHOWMINNOACTIVE as u32;
             if SetWindowPlacement(self.hwnd, &parked) == 0 {
                 ShowWindow(self.hwnd, SW_SHOWMINNOACTIVE);

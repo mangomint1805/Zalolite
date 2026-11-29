@@ -199,9 +199,7 @@ async fn listen(account: AccountProfile, sink: ActivitySink) {
             continue;
         }
 
-        let has_new_thread = touched
-            .iter()
-            .any(|t| !known.iter().any(|k| k.id == t.id));
+        let has_new_thread = touched.iter().any(|t| !known.iter().any(|k| k.id == t.id));
         if has_new_thread {
             // Best effort: on timeout the placeholder name ("Người dùng <id>") is kept.
             let _ = tokio::time::timeout(

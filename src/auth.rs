@@ -82,7 +82,15 @@ pub fn keychain_set(key: &str) -> Result<()> {
         .args(["delete-generic-password", "-s", SERVICE, "-a", ACCOUNT])
         .output();
     let st = std::process::Command::new("security")
-        .args(["add-generic-password", "-s", SERVICE, "-a", ACCOUNT, "-w", key])
+        .args([
+            "add-generic-password",
+            "-s",
+            SERVICE,
+            "-a",
+            ACCOUNT,
+            "-w",
+            key,
+        ])
         .status()
         .context("gọi security thất bại")?;
     if !st.success() {

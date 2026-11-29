@@ -41,9 +41,7 @@ fn classify(kind: MessageKind, link_src: Option<&str>, text: &str) -> &'static s
         _ => {
             let src = link_src.unwrap_or("");
             let t = text.trim();
-            if src == "Hình ảnh Zalo"
-                || t == "[Hình ảnh]"
-                || t.starts_with("[Hình ảnh] ")
+            if src == "Hình ảnh Zalo" || t == "[Hình ảnh]" || t.starts_with("[Hình ảnh] ")
             {
                 "photo"
             } else if src == "Tập tin Zalo" || t.starts_with("[Tập tin]") {
@@ -95,10 +93,7 @@ fn text_hash(text: &str) -> u64 {
 /// Gộp DB (toàn bộ lịch sử đã lưu) + RAM (tin chưa persist) theo id.
 /// DB trước, RAM đè (RAM mới hơn / đủ kind). Tin id rỗng vẫn giữ riêng lẻ
 /// bằng key `(ts, hash text)` thay vì ghi đè nhau.
-fn merge_lite(
-    store: Option<&MessageStore>,
-    thread: Option<&Thread>,
-) -> Vec<LiteMsg> {
+fn merge_lite(store: Option<&MessageStore>, thread: Option<&Thread>) -> Vec<LiteMsg> {
     let mut by_id: HashMap<String, LiteMsg> = HashMap::new();
     if let (Some(s), Some(t)) = (store, thread) {
         if let Ok(rows) = s.messages_for_all(&t.id) {
@@ -125,9 +120,13 @@ fn merge_lite(
                         (ident, r.sender_name.clone(), r.text.clone(), r.ts, label),
                     );
                 } else {
-                    by_id
-                        .entry(r.msg_id.clone())
-                        .or_insert((ident, r.sender_name.clone(), r.text.clone(), r.ts, ""));
+                    by_id.entry(r.msg_id.clone()).or_insert((
+                        ident,
+                        r.sender_name.clone(),
+                        r.text.clone(),
+                        r.ts,
+                        "",
+                    ));
                     if let Some(e) = by_id.get_mut(&r.msg_id) {
                         e.4 = label;
                     }
