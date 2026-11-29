@@ -708,6 +708,9 @@ impl ZaloGuiApp {
                     .stroke(Stroke::new(1.0_f32, pal.border)),
             )
             .show(ctx, |ui| {
+                // Dragging across a row started a text selection in its labels; a selected label
+                // lays out untruncated, widening the content and with it the resizable panel.
+                ui.style_mut().interaction.selectable_labels = false;
                 ui.set_min_width(ui.available_width());
                 egui::Frame::none()
                     .inner_margin(Margin {
@@ -993,17 +996,28 @@ impl ZaloGuiApp {
                                     }
                                 }
 
-                                // Create Group Button
-                                if ui
-                                    .add(
-                                        egui::Button::new(
-                                            RichText::new(lucide::USERS).size(15.0).color(pal.text_secondary),
-                                        )
-                                        .fill(pal.bg_input)
-                                        .stroke(Stroke::new(1.0_f32, pal.border))
-                                        .rounding(Rounding::same(8.0))
-                                        .min_size(Vec2::new(32.0, 32.0)),
-                                    )
+                                // Create Group Button. Exactly 32 px like its neighbours: the row's widths
+                                // are budgeted, and anything wider grows the resizable sidebar every frame.
+                                let (grp_rect, grp_resp) =
+                                    ui.allocate_exact_size(Vec2::new(32.0, 32.0), Sense::click());
+                                ui.painter().rect_filled(
+                                    grp_rect,
+                                    Rounding::same(8.0),
+                                    if grp_resp.hovered() { pal.bg_hover } else { pal.bg_input },
+                                );
+                                ui.painter().rect_stroke(
+                                    grp_rect,
+                                    Rounding::same(8.0),
+                                    Stroke::new(1.0_f32, if grp_resp.hovered() { pal.primary } else { pal.border }),
+                                );
+                                super::theme::draw_lucide_icon(
+                                    ui.painter(),
+                                    grp_rect.center(),
+                                    lucide::USERS,
+                                    15.0,
+                                    if grp_resp.hovered() { pal.primary_hover } else { pal.text_secondary },
+                                );
+                                if grp_resp
                                     .on_hover_cursor(CursorIcon::PointingHand)
                                     .on_hover_text("Tạo nhóm")
                                     .clicked()
@@ -1089,7 +1103,8 @@ impl ZaloGuiApp {
                             }
                             ui.add_space(10.0);
 
-                            ui.horizontal(|ui| {
+                            // Wrapped so a narrow sidebar can still shrink instead of pinning its width.
+                            ui.horizontal_wrapped(|ui| {
                                 ui.spacing_mut().item_spacing = Vec2::new(
                                     if ui.available_width() < 280.0 { 10.0 } else { 14.0 },
                                     4.0,
@@ -1619,11 +1634,18 @@ impl ZaloGuiApp {
                 }
                 let mut pending_ctx_action: Option<ThreadCtxAction> = None;
                 let now_unix = crate::login::unix_now() as i64;
+                // Keep the scrollbar clear of the sidebar's resize handle on the panel edge.
+                ui.spacing_mut().scroll.bar_outer_margin = 8.0;
                 egui::ScrollArea::vertical()
                     .id_salt("threads_list_scroll")
+                    // The list's right edge is the sidebar's resize handle; drag-to-scroll there
+                    // swallowed the resize drag (mouse wheel / scrollbar still scroll).
+                    .drag_to_scroll(false)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
+                        // No `set_min_width(available_width)` here: inside a ScrollArea that makes
+                        // the content one scrollbar wider each frame, so every repaint widened the
+                        // resizable sidebar until it hit its maximum (`auto_shrink` already fills).
                         ui.add_space(4.0);
                         let row_target_w = (ui.available_width() - 14.0).max(44.0);
                         for &i in &filtered_indices {
