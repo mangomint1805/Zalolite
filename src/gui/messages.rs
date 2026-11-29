@@ -4066,15 +4066,14 @@ fn render_doc_card(
             .on_hover_cursor(CursorIcon::PointingHand)
             .on_hover_text("Mở bằng ứng dụng mặc định / trình duyệt");
         if open_resp.clicked() {
+            // Zalo file links carry no file name (`.../1440518446182191248`), so handing them to
+            // the browser only shows a "what to do with this file" prompt. Download under the
+            // real name and open it with the default app, as Zalo PC does.
             if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
-                if !url.to_ascii_lowercase().contains("/renewmedia") {
-                    let _ = open_external_url(url);
-                } else {
-                    action = Some(BubbleAction::DownloadFile {
-                        url: url.to_string(),
-                        file_name: file_name.to_string(),
-                    });
-                }
+                action = Some(BubbleAction::OpenFile {
+                    url: url.to_string(),
+                    file_name: file_name.to_string(),
+                });
             }
         }
         let save_resp = ui
@@ -5505,6 +5504,11 @@ pub(super) enum BubbleAction {
         sender: String,
         time: String,
         thumb_key: Option<String>,
+    },
+    /// Download a file under its real name, then open it with the default app.
+    OpenFile {
+        url: String,
+        file_name: String,
     },
     DownloadFile {
         url: String,

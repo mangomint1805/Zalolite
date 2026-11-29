@@ -1179,6 +1179,49 @@ impl ZaloGuiApp {
                                         }
                                     }
                                 }
+                                // "Phân loại" filter, like Zalo PC's label dropdown.
+                                let mut label_names: Vec<(String, Color32)> = self
+                                    .conv_labels
+                                    .as_ref()
+                                    .map(|l| {
+                                        l.views()
+                                            .into_iter()
+                                            .map(|v| (v.name, Color32::from_rgb(v.color[0], v.color[1], v.color[2])))
+                                            .collect()
+                                    })
+                                    .unwrap_or_default();
+                                if label_names.is_empty() {
+                                    let mut used: Vec<String> = self.settings.thread_labels.values().cloned().collect();
+                                    used.sort();
+                                    used.dedup();
+                                    label_names = used.into_iter().map(|n| (n, pal.primary)).collect();
+                                }
+                                let filter_text = match &self.label_filter {
+                                    Some(name) => format!("{} ▾", truncate_chars(name, 12)),
+                                    None => "Phân loại ▾".to_string(),
+                                };
+                                let filter_col = if self.label_filter.is_some() { pal.primary_hover } else { pal.text_secondary };
+                                ui.menu_button(RichText::new(filter_text).size(12.5).color(filter_col), |ui| {
+                                    ui.set_min_width(170.0);
+                                    if label_names.is_empty() {
+                                        ui.label(RichText::new("Chưa có thẻ phân loại").size(12.5).color(pal.text_muted));
+                                    }
+                                    for (name, col) in &label_names {
+                                        let active = self.label_filter.as_deref() == Some(name.as_str());
+                                        let txt = if active { format!("● {name}  {}", lucide::CHECK) } else { format!("● {name}") };
+                                        if ui.add(egui::Button::new(RichText::new(txt).size(13.0).color(*col)).frame(false)).clicked() {
+                                            self.label_filter = if active { None } else { Some(name.clone()) };
+                                            ui.close_menu();
+                                        }
+                                    }
+                                    if self.label_filter.is_some() {
+                                        ui.separator();
+                                        if ui.add(egui::Button::new(RichText::new("Bỏ lọc").size(12.5).color(pal.text_secondary)).frame(false)).clicked() {
+                                            self.label_filter = None;
+                                            ui.close_menu();
+                                        }
+                                    }
+                                });
 
                                 let pinned_cnt = self
                                     .threads
@@ -1369,6 +1412,8 @@ impl ZaloGuiApp {
                     use std::hash::{Hash, Hasher};
                     let mut h = std::collections::hash_map::DefaultHasher::new();
                     self.threads.len().hash(&mut h);
+                    self.label_filter.hash(&mut h);
+                    self.settings.thread_labels.len().hash(&mut h);
                     self.threads.iter().take(64).for_each(|t| {
                         t.id.hash(&mut h);
                         t.preview.hash(&mut h);
@@ -1424,6 +1469,9 @@ impl ZaloGuiApp {
                             };
                             // Chat Folders (WaveA3): folder active lọc thêm theo rule.
                             let pass_folder = self.thread_passes_active_folder(t);
+                            let pass_label = self.label_filter.as_ref().is_none_or(|want| {
+                                self.settings.thread_labels.get(&t.id) == Some(want)
+                            });
                             let not_hidden = !t.presentation.hidden || !query.is_empty();
                             // Like official Zalo: hide contacts that have never had any messages unless
                             // actively searching, explicitly enabled in settings, or currently selected.
@@ -1436,6 +1484,7 @@ impl ZaloGuiApp {
 
                             pass_filter
                                 && pass_folder
+                                && pass_label
                                 && not_hidden
                                 && has_messages
                                 && (query.is_empty()
@@ -5018,6 +5067,7 @@ impl ZaloGuiApp {
                                                                 .settings
                                                                 .download_dir
                                                                 .clone(),
+                                                            open_after: false,
                                                         });
                                                     }
                                                 }
@@ -7907,6 +7957,18 @@ impl ZaloGuiApp {
                                             url,
                                             file_name,
                                             download_dir: self.settings.download_dir.clone(),
+                                            open_after: false,
+                                        });
+                                    }
+                                }
+                                BubbleAction::OpenFile { url, file_name } => {
+                                    self.show_toast(format!("⏳ Đang mở \"{file_name}\"…"));
+                                    if let Some(tx) = WORKER_TX.get() {
+                                        let _ = tx.send(WorkerCmd::DownloadFile {
+                                            url,
+                                            file_name,
+                                            download_dir: self.settings.download_dir.clone(),
+                                            open_after: true,
                                         });
                                     }
                                 }

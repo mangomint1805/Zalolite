@@ -648,6 +648,8 @@ pub enum WorkerCmd {
         url: String,
         file_name: String,
         download_dir: String,
+        /// Open the saved file with the default app once downloaded.
+        open_after: bool,
     },
     /// Save a photo or video into the OS user's Downloads folder
     /// ([`crate::account_manager::os_downloads_dir`]); answered with `GuiEvent::MediaSaved`.
@@ -5415,6 +5417,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             url,
                             file_name,
                             download_dir,
+                            open_after,
                         } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
@@ -5435,7 +5438,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     &uin,
                                 )
                                 .await;
-                                let _ = gui_tx_clone.send(GuiEvent::FileDownloaded(res));
+                                let _ = gui_tx_clone.send(GuiEvent::FileDownloaded(res, open_after));
                                 ctx_clone.request_repaint();
                             });
                         }

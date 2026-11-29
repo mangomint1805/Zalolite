@@ -982,7 +982,8 @@ pub enum GuiEvent {
         error: Option<String>,
     },
     ProxyUpdated(Result<Option<String>, String>),
-    FileDownloaded(Result<(String, String), String>),
+    /// `(file name, saved path)`; the flag asks to open it once saved.
+    FileDownloaded(Result<(String, String), String>, bool),
     /// Answer to `WorkerCmd::SaveMedia`; `result` is `(file_name, full_path)`.
     MediaSaved {
         url: String,
@@ -2015,6 +2016,8 @@ pub struct ZaloGuiApp {
     group_admin_ui: group_admin::GroupAdminUi,
     /// Account labels ("Phân loại") synced from Zalo; `None` until first load.
     conv_labels: Option<crate::chat::ConvLabels>,
+    /// Show only conversations with this label ("Phân loại" filter).
+    label_filter: Option<String>,
     group_links: HashMap<String, group_admin::GroupLinkState>,
     fetching_group_members: HashSet<String>,
     group_member_search: String,
@@ -2437,6 +2440,7 @@ impl ZaloGuiApp {
             group_members_map: HashMap::new(),
             group_admin_ui: group_admin::GroupAdminUi::Closed,
             conv_labels: None,
+            label_filter: None,
             group_links: HashMap::new(),
             fetching_group_members: HashSet::new(),
             group_member_search: String::new(),
@@ -5822,7 +5826,14 @@ impl ZaloGuiApp {
                         self.show_toast(msg);
                     }
                 },
-                GuiEvent::FileDownloaded(res) => match res {
+                GuiEvent::FileDownloaded(res, open_after) => match res {
+                    Ok((fname, path)) if open_after => match messages::open_external_url(&path) {
+                        Ok(()) => self.show_toast(format!("Đã mở \"{fname}\"")),
+                        Err(e) => self.show_toast_with_reveal(
+                            format!("⚠️ Đã tải \"{fname}\" nhưng không mở được: {e}"),
+                            path,
+                        ),
+                    },
                     Ok((fname, path)) => {
                         // The toast's "Mở thư mục" button reveals the file on demand (#102)
                         // instead of popping the file manager up after every download.
