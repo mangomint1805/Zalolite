@@ -37,9 +37,7 @@ fn pr192_content_dimensions_parse_photo_and_video_sizes() {
     );
 
     assert_eq!(
-        video_size_from_content(
-            &json!({ "params": { "video_width": "1920", "video_height": "1080" } })
-        ),
+        video_size_from_content(&json!({ "params": { "video_width": "1920", "video_height": "1080" } })),
         Some([1920, 1080])
     );
     assert_eq!(
@@ -55,10 +53,7 @@ fn pr192_content_dimensions_parse_photo_and_video_sizes() {
 #[test]
 fn pr192_media_source_size_keeps_declared_and_rejects_mismatched_aspect() {
     let msg = photo_msg("m1", Some([800, 1600]));
-    assert_eq!(
-        media_source_size(&msg, None),
-        Some(Vec2::new(800.0, 1600.0))
-    );
+    assert_eq!(media_source_size(&msg, None), Some(Vec2::new(800.0, 1600.0)));
     assert_eq!(
         media_source_size(&msg, Some([400, 800])),
         Some(Vec2::new(800.0, 1600.0))
@@ -146,10 +141,7 @@ fn pr192_sqlite_roundtrip_media_size_and_vanish_tombstone() {
         .upsert_message(&fresh_stored)
         .expect("insert fresh vanish tombstone");
     let all = store.messages_for("t-media", 10).expect("reload all");
-    let fresh_row = all
-        .iter()
-        .find(|r| r.msg_id == "m-vanish-fresh")
-        .expect("fresh row");
+    let fresh_row = all.iter().find(|r| r.msg_id == "m-vanish-fresh").expect("fresh row");
     assert_eq!(fresh_row.raw_json, VANISH_TOMBSTONE_JSON);
 }
 
@@ -182,10 +174,10 @@ fn pr174_exact_mention_uses_utf16_wire_offsets_and_word_boundary() {
         text: "@Anh ơi".into(),
         ..Default::default()
     };
-    msg_prefix
-        .wire_ref
-        .fields
-        .insert("mentions".into(), json!([{"pos": 0, "len": 3}]));
+    msg_prefix.wire_ref.fields.insert(
+        "mentions".into(),
+        json!([{"pos": 0, "len": 3}]),
+    );
     let runs_prefix = parse_inline_md_runs_for_message(&msg_prefix, "@Anh ơi", false);
     // UTF-16 slice [0..3] on "@Anh ơi" is "@An", but after[3..] starts with 'h' (alnum),
     // so word-boundary guard prevents partial highlight of "@Anh" and max_words=0 drops guess.
@@ -265,9 +257,7 @@ fn pr213_settings_flush_persists_latest_snapshot_without_session_runtime() {
         events_rx.try_recv(),
         Ok(GuiEvent::SettingsFlushed)
     ));
-    assert!(requests_tx
-        .send(SettingsRequest::Save("{}".into()))
-        .is_err());
+    assert!(requests_tx.send(SettingsRequest::Save("{}".into())).is_err());
 }
 
 #[cfg(windows)]

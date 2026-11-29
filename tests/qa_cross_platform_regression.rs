@@ -56,11 +56,7 @@ fn qa_feed_timeline_packet_1230_and_header_encoding() {
     let payload = packet::build_get_feed_payload(owner_id, viewer_id, 0, 1, 20);
 
     // Payload `pw0.e.d` bắt buộc đúng 52 bytes
-    assert_eq!(
-        payload.len(),
-        52,
-        "CMD_FEED_TIMELINE payload must be exactly 52 bytes"
-    );
+    assert_eq!(payload.len(), 52, "CMD_FEED_TIMELINE payload must be exactly 52 bytes");
     assert_eq!(payload[0], 0x01, "Version byte in payload must be 1");
     assert_eq!(
         i32::from_be_bytes([payload[1], payload[2], payload[3], payload[4]]),
@@ -111,16 +107,9 @@ fn qa_feed_timeline_packet_1230_and_header_encoding() {
     assert_eq!(pkt.len(), 4 + 16 + 52);
 
     let body_len = u32::from_be_bytes([pkt[0], pkt[1], pkt[2], pkt[3]]) as usize;
-    assert_eq!(
-        body_len,
-        16 + 52,
-        "Body length prefix must equal 16-byte header + 52-byte payload"
-    );
+    assert_eq!(body_len, 16 + 52, "Body length prefix must equal 16-byte header + 52-byte payload");
     assert_eq!(pkt[4], 0x01, "Packet version must be 1");
-    assert_eq!(
-        pkt[5], 0x00,
-        "Encryption flag must be 0 (plain frame inside TLS/ZProto)"
-    );
+    assert_eq!(pkt[5], 0x00, "Encryption flag must be 0 (plain frame inside TLS/ZProto)");
     assert_eq!(
         u32::from_be_bytes([pkt[6], pkt[7], pkt[8], pkt[9]]),
         uin,
@@ -153,11 +142,7 @@ fn qa_user_feed_packet_2030_encoding() {
     let user_payload = packet::build_user_timeline_payload(target_owner, flag);
 
     // Payload `mw0.c.k` bắt buộc đúng 18 bytes
-    assert_eq!(
-        user_payload.len(),
-        18,
-        "CMD_USER_FEED payload must be 18 bytes"
-    );
+    assert_eq!(user_payload.len(), 18, "CMD_USER_FEED payload must be 18 bytes");
     assert_eq!(u16::from_be_bytes([user_payload[0], user_payload[1]]), 0);
     assert_eq!(user_payload[2], 0x01);
     assert_eq!(
@@ -207,10 +192,7 @@ fn qa_feed_helpers_timestamp_jxl_url_and_social_profile_variants() {
     assert_eq!(format_vn_timestamp_ms(-500), "");
     let from_sec = format_vn_timestamp_ms(1_726_408_850);
     let from_ms = format_vn_timestamp_ms(1_726_408_850_000);
-    assert_eq!(
-        from_sec, from_ms,
-        "Seconds and milliseconds must normalize identically"
-    );
+    assert_eq!(from_sec, from_ms, "Seconds and milliseconds must normalize identically");
     assert_eq!(from_ms, "15/09/2024 lúc 21:00:50");
 
     // Kiểm tra chuẩn hóa URL ảnh mạng xã hội `.jxl` -> `.jpg`
@@ -281,10 +263,7 @@ fn qa_feed_helpers_timestamp_jxl_url_and_social_profile_variants() {
         }),
     )
     .unwrap();
-    assert_eq!(
-        p_last_update_fallback.last_action_time,
-        Some(1_700_000_000u64)
-    );
+    assert_eq!(p_last_update_fallback.last_action_time, Some(1_700_000_000u64));
 }
 
 #[test]
@@ -417,57 +396,30 @@ fn qa_sqlite_timeline_user_feed_and_realtime_like_comment_override() {
 
     // Lọc theo UID "257404931" -> phải trả về đúng 2 bài (khử trùng lặp feed_101), xếp feed_202 trước feed_101
     let dtc_feeds = load_real_timeline_from_sqlite(db_str, "257404931").unwrap();
-    assert_eq!(
-        dtc_feeds.len(),
-        2,
-        "Must deduplicate across timeline_feed_1 and user_feed"
-    );
-    assert_eq!(
-        dtc_feeds[0].feed_id, "feed_202",
-        "Newest feed must be sorted first"
-    );
-    assert_eq!(
-        dtc_feeds[1].feed_id, "feed_101",
-        "Older feed must be sorted second"
-    );
+    assert_eq!(dtc_feeds.len(), 2, "Must deduplicate across timeline_feed_1 and user_feed");
+    assert_eq!(dtc_feeds[0].feed_id, "feed_202", "Newest feed must be sorted first");
+    assert_eq!(dtc_feeds[1].feed_id, "feed_101", "Older feed must be sorted second");
 
     // Kiểm tra chi tiết bài `feed_202`
     let f202 = &dtc_feeds[0];
     assert_eq!(f202.status_badge.as_deref(), Some("Chỉ mình tôi"));
-    assert!(
-        f202.reaction.is_liked,
-        "current_reaction_id > 0 must mark is_liked = true"
-    );
+    assert!(f202.reaction.is_liked, "current_reaction_id > 0 must mark is_liked = true");
     assert_eq!(f202.reaction.top_reactions, vec!["Yêu thích", "Wow"]);
     assert_eq!(f202.media_list.len(), 1);
     assert_eq!(f202.media_list[0].media_type, "video");
-    assert_eq!(
-        f202.media_list[0].thumbnail,
-        "https://video.zdn.vn/clip_thumb.jpg"
-    );
+    assert_eq!(f202.media_list[0].thumbnail, "https://video.zdn.vn/clip_thumb.jpg");
 
     // Kiểm tra chi tiết bài `feed_101` đã được bảng `table_feed_real_time_like_comment` ghi đè
     let f101 = &dtc_feeds[1];
     assert_eq!(f101.status_badge.as_deref(), Some("Bạn bè"));
-    assert_eq!(
-        f101.reaction.like_count, 48,
-        "Realtime table must override like_count"
-    );
-    assert_eq!(
-        f101.reaction.comment_count, 19,
-        "Realtime table must override comment_count"
-    );
-    assert!(
-        f101.reaction.is_liked,
-        "Realtime table must override is_liked"
-    );
-    assert_eq!(
-        f101.reaction.top_reactions,
-        vec!["Thích", "Yêu thích", "Haha"]
-    );
+    assert_eq!(f101.reaction.like_count, 48, "Realtime table must override like_count");
+    assert_eq!(f101.reaction.comment_count, 19, "Realtime table must override comment_count");
+    assert!(f101.reaction.is_liked, "Realtime table must override is_liked");
+    assert_eq!(f101.reaction.top_reactions, vec!["Thích", "Yêu thích", "Haha"]);
     assert_eq!(f101.media_list.len(), 1);
     assert_eq!(
-        f101.media_list[0].url, "https://f63-zpsocial.zadn.vn/photo/img101.jpg",
+        f101.media_list[0].url,
+        "https://f63-zpsocial.zadn.vn/photo/img101.jpg",
         ".jxl origin must normalize to .jpg"
     );
     assert_eq!(f101.media_list[0].width, 1280);
@@ -531,11 +483,7 @@ fn qa_multi_account_snapshot_list_switch_and_delete_lifecycle() {
             }
         });
         std::fs::write("session.json", session_acc2.to_string()).unwrap();
-        std::fs::write(
-            "accounts/222000222_threads.json",
-            r#"[{"id":"thread_acc2"}]"#,
-        )
-        .unwrap();
+        std::fs::write("accounts/222000222_threads.json", r#"[{"id":"thread_acc2"}]"#).unwrap();
         std::fs::write("accounts/222000222_history.db", b"sqlite_acc2_bytes").unwrap();
         std::fs::write("zalo_history.db", b"stale_leak_bytes").unwrap();
 
@@ -547,11 +495,7 @@ fn qa_multi_account_snapshot_list_switch_and_delete_lifecycle() {
 
         // Kiểm tra `list_saved_accounts` bỏ qua các file `*_threads.json` và đánh dấu `is_current` chuẩn xác
         let saved = list_saved_accounts("222000222");
-        assert_eq!(
-            saved.len(),
-            2,
-            "Must list exactly 2 saved accounts (ignoring *_threads.json)"
-        );
+        assert_eq!(saved.len(), 2, "Must list exactly 2 saved accounts (ignoring *_threads.json)");
         let acc1_prof = saved.iter().find(|a| a.uin == "111000111").unwrap();
         assert_eq!(acc1_prof.display_name, "Tài Khoản Số 1");
         assert!(!acc1_prof.is_current);
@@ -621,14 +565,9 @@ fn qa_cross_platform_data_dir_and_profile_isolation() {
     let linux_home = PathBuf::from("/home/tester");
 
     // macOS .app bundle tự động ánh xạ vào Application Support và bật chế độ private
-    let (mac_path, mac_priv) = data_dir::resolve(
-        &[],
-        &cwd,
-        &mac_bundle_exe,
-        Some(&home),
-        data_dir::Platform::MacOs,
-    )
-    .unwrap();
+    let (mac_path, mac_priv) =
+        data_dir::resolve(&[], &cwd, &mac_bundle_exe, Some(&home), data_dir::Platform::MacOs)
+            .unwrap();
     assert_eq!(
         mac_path,
         PathBuf::from("/Users/tester/Library/Application Support/ctdozlite")
@@ -646,9 +585,7 @@ fn qa_cross_platform_data_dir_and_profile_isolation() {
     .unwrap();
     assert_eq!(
         prof_mac,
-        PathBuf::from(
-            "/Users/tester/Library/Application Support/ctdozlite/profiles/work_account_01"
-        )
+        PathBuf::from("/Users/tester/Library/Application Support/ctdozlite/profiles/work_account_01")
     );
     assert!(prof_priv);
 
@@ -657,9 +594,7 @@ fn qa_cross_platform_data_dir_and_profile_isolation() {
         &cwd,
         &linux_bin_exe,
         Some(&linux_home),
-        data_dir::Platform::Linux {
-            xdg_data_home: None,
-        },
+        data_dir::Platform::Linux { xdg_data_home: None },
     )
     .unwrap();
     assert_eq!(
@@ -786,19 +721,10 @@ fn qa_out_of_order_feed_timestamps_sort_deterministically() {
     let ids_a: Vec<&str> = permutation_a.iter().map(|i| i.feed_id.as_str()).collect();
     let ids_b: Vec<&str> = permutation_b.iter().map(|i| i.feed_id.as_str()).collect();
 
-    assert_eq!(
-        ids_a, ids_b,
-        "Sorting must be 100% deterministic regardless of arrival order"
-    );
+    assert_eq!(ids_a, ids_b, "Sorting must be 100% deterministic regardless of arrival order");
     assert_eq!(
         ids_a,
-        vec![
-            "feed_005",
-            "feed_003_b",
-            "feed_003_a",
-            "feed_002",
-            "feed_001"
-        ]
+        vec!["feed_005", "feed_003_b", "feed_003_a", "feed_002", "feed_001"]
     );
 }
 

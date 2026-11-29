@@ -183,10 +183,7 @@ pub fn initialize(args: &[String]) -> Result<PathBuf> {
                 path.display()
             ),
             Ok(None) => {}
-            Err(e) => eprintln!(
-                "⚠️ Không chuyển được dữ liệu cũ sang {}: {e:#}",
-                path.display()
-            ),
+            Err(e) => eprintln!("⚠️ Không chuyển được dữ liệu cũ sang {}: {e:#}", path.display()),
         }
     }
     prepare(&path, private)?;
@@ -263,10 +260,10 @@ fn data_mtime(dir: &Path) -> std::time::SystemTime {
         "app_settings.json",
         "app_lock.json",
     ]
-    .iter()
-    .filter_map(|name| std::fs::metadata(dir.join(name)).ok()?.modified().ok())
-    .max()
-    .unwrap_or(std::time::UNIX_EPOCH)
+        .iter()
+        .filter_map(|name| std::fs::metadata(dir.join(name)).ok()?.modified().ok())
+        .max()
+        .unwrap_or(std::time::UNIX_EPOCH)
 }
 
 /// Copy legacy data into a new, empty `target`. Picks the most recently used candidate,

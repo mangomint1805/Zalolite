@@ -497,10 +497,7 @@ fn run_dialog_command(prog: &str, args: &[&str]) -> Option<Vec<PathBuf>> {
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
-            crate::logger::log_error(
-                "gui::file_dialog",
-                &format!("{prog}: {e} (permission denied)"),
-            );
+            crate::logger::log_error("gui::file_dialog", &format!("{prog}: {e} (permission denied)"));
             None
         }
         Err(e) => {

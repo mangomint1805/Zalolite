@@ -120,18 +120,10 @@ fn main() -> Result<()> {
                 let set_key = std::fs::read_to_string("app_settings.json")
                     .ok()
                     .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-                    .and_then(|v| {
-                        v.get("llm_api_key")
-                            .and_then(|k| k.as_str())
-                            .map(str::to_string)
-                    })
+                    .and_then(|v| v.get("llm_api_key").and_then(|k| k.as_str()).map(str::to_string))
                     .unwrap_or_default();
                 let (key, src) = auth::resolve_key(&set_key);
-                println!(
-                    "LLM key: {} ({})",
-                    auth::mask(&key),
-                    auth::describe_source(src)
-                );
+                println!("LLM key: {} ({})", auth::mask(&key), auth::describe_source(src));
                 return Ok(());
             }
             "set" => {
@@ -354,13 +346,11 @@ fn main() -> Result<()> {
     if force_mcp {
         account_manager::set_active_uin(&cli_uin);
         let shared = std::sync::Arc::new(tokio::sync::Mutex::new(s));
-        return run_async(api_mcp::run_mcp_stdio_server_bound(
-            shared, &cli_db, thread_arg,
-        ));
+        return run_async(api_mcp::run_mcp_stdio_server_bound(shared, &cli_db, thread_arg));
     }
 
-    let launch_gui =
-        force_gui || (!force_tui && !force_qr && !args.iter().any(|a| a.starts_with("--phone")));
+    let launch_gui = force_gui
+        || (!force_tui && !force_qr && !args.iter().any(|a| a.starts_with("--phone")));
 
     // If `--api-port <PORT>` is set without `--gui`/`--tui`, run headless REST + MCP server if `--api-only` is passed;
     // otherwise spawn the REST server inside the worker (GUI) or TUI async runtime (#35).
@@ -460,165 +450,164 @@ fn main() -> Result<()> {
     }
 
     run_async(async move {
-        if let Some(port) = api_port {
-            let shared = std::sync::Arc::new(tokio::sync::Mutex::new(s.clone()));
-            println!("🌐 REST API & MCP HTTP server đang lắng nghe tại http://127.0.0.1:{port}/api/v1/status");
-            let api_db = cli_db.clone();
-            tokio::spawn(async move {
-                let _ = api_mcp::run_local_http_server(shared, port, api_db).await;
-            });
+    if let Some(port) = api_port {
+        let shared = std::sync::Arc::new(tokio::sync::Mutex::new(s.clone()));
+        println!("🌐 REST API & MCP HTTP server đang lắng nghe tại http://127.0.0.1:{port}/api/v1/status");
+        let api_db = cli_db.clone();
+        tokio::spawn(async move {
+            let _ = api_mcp::run_local_http_server(shared, port, api_db).await;
+        });
+    }
+    // 1. Initial server info check for TUI mode (skipped offline).
+    if !offline_mode {
+        if let Ok(resp) = login::get_server_info(&s).await {
+        if let Some(d) = resp.get("data") {
+            s.apply_server_info(d);
         }
-        // 1. Initial server info check for TUI mode (skipped offline).
-        if !offline_mode {
-            if let Ok(resp) = login::get_server_info(&s).await {
-                if let Some(d) = resp.get("data") {
-                    s.apply_server_info(d);
-                }
-                if dev_mode {
-                    println!(
-                        "✓ getServerInfo: chat {} • convers {}",
-                        s.domains.chat, s.domains.conversation
-                    );
-                }
-            }
-        }
-
-        // Otherwise, run in TUI mode:
-        println!("🖥️ Khởi chạy chế độ dòng lệnh TUI…");
-
-        // Validate the stored session, but never destroy it for anything but a server
-        // verdict: only `600` / `-102` mean the credentials are gone (#21).
-        let mut session_restored = session_restored;
-        let mut server_ok = false;
-        if session_restored && s.is_expired_marked() {
-            // A previous run already read `600` / `-102`; the file still holds the old
-            // credentials until a new login replaces them.
+        if dev_mode {
             println!(
+                "✓ getServerInfo: chat {} • convers {}",
+                s.domains.chat, s.domains.conversation
+            );
+        }
+        }
+    }
+
+    // Otherwise, run in TUI mode:
+    println!("🖥️ Khởi chạy chế độ dòng lệnh TUI…");
+
+    // Validate the stored session, but never destroy it for anything but a server
+    // verdict: only `600` / `-102` mean the credentials are gone (#21).
+    let mut session_restored = session_restored;
+    let mut server_ok = false;
+    if session_restored && s.is_expired_marked() {
+        // A previous run already read `600` / `-102`; the file still holds the old
+        // credentials until a new login replaces them.
+        println!(
             "⚠️ Phiên trong session.json đã bị máy chủ từ chối ở lần chạy trước. Cần đăng nhập lại."
         );
-            session_restored = false;
-        } else if session_restored && !offline_mode {
-            match s.session_status().await {
-                session::SessionStatus::Valid => server_ok = true,
-                session::SessionStatus::Expired => {
-                    println!(
+        session_restored = false;
+    } else if session_restored && !offline_mode {
+        match s.session_status().await {
+            session::SessionStatus::Valid => server_ok = true,
+            session::SessionStatus::Expired => {
+                println!(
                     "⚠️ Phiên đăng nhập đã hết hạn (máy chủ từ chối zpw_sek). Cần đăng nhập lại."
                 );
-                    // Keep every credential and only record the verdict; the file is not
-                    // replaced until a fresh login succeeds.
-                    s.mark_expired();
-                    if let Err(e) = s.save_to_file("session.json") {
-                        eprintln!("! Không ghi được dấu hết hạn vào session.json: {e}");
-                    }
-                    session_restored = false;
+                // Keep every credential and only record the verdict; the file is not
+                // replaced until a fresh login succeeds.
+                s.mark_expired();
+                if let Err(e) = s.save_to_file("session.json") {
+                    eprintln!("! Không ghi được dấu hết hạn vào session.json: {e}");
                 }
-                session::SessionStatus::Unreachable => {
-                    // Offline: keep the session and start with cached threads and local
-                    // history. `r` retries inside the TUI; no QR, no logout.
-                    println!(
+                session_restored = false;
+            }
+            session::SessionStatus::Unreachable => {
+                // Offline: keep the session and start with cached threads and local
+                // history. `r` retries inside the TUI; no QR, no logout.
+                println!(
                     "⚠️ Không kết nối được máy chủ Zalo — giữ nguyên phiên, chạy tiếp với dữ liệu cục bộ. Bấm 'r' để thử lại."
                 );
-                }
             }
         }
+    }
 
-        // Login via QR or credentials if not already restored
-        let mut logged_in_now = false;
-        if offline_mode && !session_restored {
-            println!("📴 Chế độ offline: chạy với dữ liệu cục bộ, không kết nối máy chủ.");
-        } else if force_qr || !session_restored {
-            if force_qr {
-                println!("… Đang tạo mã QR");
-                let _ = qr::login_via_qr(&mut s, "vi").await?;
+    // Login via QR or credentials if not already restored
+    let mut logged_in_now = false;
+    if offline_mode && !session_restored {
+        println!("📴 Chế độ offline: chạy với dữ liệu cục bộ, không kết nối máy chủ.");
+    } else if force_qr || !session_restored {
+        if force_qr {
+            println!("… Đang tạo mã QR");
+            let _ = qr::login_via_qr(&mut s, "vi").await?;
+            logged_in_now = true;
+        } else {
+            let arg_val = |name: &str| -> Option<String> {
+                args.iter()
+                    .position(|a| a == name)
+                    .and_then(|i| args.get(i + 1))
+                    .cloned()
+            };
+
+            let phone = match arg_val("--phone") {
+                Some(v) => v,
+                None => ui::prompt("Số điện thoại: ")?,
+            };
+            let password = match arg_val("--pass") {
+                Some(v) => v,
+                None => ui::prompt_password("Mật khẩu: ")?,
+            };
+            let iso = match arg_val("--iso") {
+                Some(v) => v,
+                None => ui::prompt_default("Mã quốc gia", "VN")?,
+            };
+
+            if !phone.trim().is_empty() && !password.is_empty() {
+                println!("… Đang đăng nhập mật khẩu");
+                let v1 = args.iter().any(|a| a == "--v1");
+                let _ = if v1 {
+                    login::login_by_password_v1(&mut s, phone.trim(), &password).await?
+                } else {
+                    login::login_by_password(&mut s, phone.trim(), &password, iso.trim()).await?
+                };
                 logged_in_now = true;
-            } else {
-                let arg_val = |name: &str| -> Option<String> {
-                    args.iter()
-                        .position(|a| a == name)
-                        .and_then(|i| args.get(i + 1))
-                        .cloned()
-                };
-
-                let phone = match arg_val("--phone") {
-                    Some(v) => v,
-                    None => ui::prompt("Số điện thoại: ")?,
-                };
-                let password = match arg_val("--pass") {
-                    Some(v) => v,
-                    None => ui::prompt_password("Mật khẩu: ")?,
-                };
-                let iso = match arg_val("--iso") {
-                    Some(v) => v,
-                    None => ui::prompt_default("Mã quốc gia", "VN")?,
-                };
-
-                if !phone.trim().is_empty() && !password.is_empty() {
-                    println!("… Đang đăng nhập mật khẩu");
-                    let v1 = args.iter().any(|a| a == "--v1");
-                    let _ = if v1 {
-                        login::login_by_password_v1(&mut s, phone.trim(), &password).await?
-                    } else {
-                        login::login_by_password(&mut s, phone.trim(), &password, iso.trim())
-                            .await?
-                    };
-                    logged_in_now = true;
-                }
             }
         }
+    }
 
-        if logged_in_now {
-            // First moment the previous `session.json` may be replaced (#21). `qr::login_via_qr`
-            // already saved once; the password path never persisted before this.
-            if let Err(e) = s.save_to_file("session.json") {
-                eprintln!("! Không lưu được session.json: {e}");
-            }
-            server_ok = true;
+    if logged_in_now {
+        // First moment the previous `session.json` may be replaced (#21). `qr::login_via_qr`
+        // already saved once; the password path never persisted before this.
+        if let Err(e) = s.save_to_file("session.json") {
+            eprintln!("! Không lưu được session.json: {e}");
         }
+        server_ok = true;
+    }
 
-        // Fetch initial threads and hydrate with local SQLite history
-        let mut initial_threads = chat::load_threads_cache();
-        let tui_uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or("");
-        let tui_db = store::db_path_for_account(tui_uin);
-        store::load_history_into_threads(&tui_db, &mut initial_threads, 200);
-        if s.login.is_some() && server_ok && !offline_mode {
-            match chat::get_friends(&s).await {
-                Ok(list) => {
-                    for ft in list {
-                        if let Some(ex) = initial_threads.iter_mut().find(|t| t.id == ft.id) {
-                            if !ft.name.is_empty() {
-                                ex.name = ft.name;
-                            }
-                            ex.is_group = ex.is_group || ft.is_group;
-                        } else {
-                            initial_threads.push(ft);
+    // Fetch initial threads and hydrate with local SQLite history
+    let mut initial_threads = chat::load_threads_cache();
+    let tui_uin = s.login.as_ref().map(|l| l.uin.as_str()).unwrap_or("");
+    let tui_db = store::db_path_for_account(tui_uin);
+    store::load_history_into_threads(&tui_db, &mut initial_threads, 200);
+    if s.login.is_some() && server_ok && !offline_mode {
+        match chat::get_friends(&s).await {
+            Ok(list) => {
+                for ft in list {
+                    if let Some(ex) = initial_threads.iter_mut().find(|t| t.id == ft.id) {
+                        if !ft.name.is_empty() {
+                            ex.name = ft.name;
                         }
-                    }
-                    let mut poll_state = chat::PollState::default();
-                    if let Err(e) =
-                        chat::poll_new_messages(&s, &mut poll_state, &mut initial_threads).await
-                    {
-                        crate::logger::log_error("main::poll_new_messages", &e.to_string());
-                        eprintln!("! Lỗi tải tin nhắn gần nhất: {e}");
+                        ex.is_group = ex.is_group || ft.is_group;
+                    } else {
+                        initial_threads.push(ft);
                     }
                 }
-                Err(e) => {
-                    crate::logger::log_error("main::get_friends", &e.to_string());
-                    eprintln!("! Lỗi tải danh sách bạn bè: {e}");
+                let mut poll_state = chat::PollState::default();
+                if let Err(e) =
+                    chat::poll_new_messages(&s, &mut poll_state, &mut initial_threads).await
+                {
+                    crate::logger::log_error("main::poll_new_messages", &e.to_string());
+                    eprintln!("! Lỗi tải tin nhắn gần nhất: {e}");
                 }
             }
-        }
-
-        let mut tui_app = tui::TuiApp::new(&mut s, initial_threads);
-        if let Some(ref want) = thread_arg {
-            if tui_app.select_thread_by_id(want) {
-                println!("✓ Đã mở hội thoại: {want}");
-            } else {
-                eprintln!("! Không tìm thấy hội thoại: {want}");
+            Err(e) => {
+                crate::logger::log_error("main::get_friends", &e.to_string());
+                eprintln!("! Lỗi tải danh sách bạn bè: {e}");
             }
         }
-        tui::run_tui(tui_app).await?;
+    }
 
-        Ok(())
+    let mut tui_app = tui::TuiApp::new(&mut s, initial_threads);
+    if let Some(ref want) = thread_arg {
+        if tui_app.select_thread_by_id(want) {
+            println!("✓ Đã mở hội thoại: {want}");
+        } else {
+            eprintln!("! Không tìm thấy hội thoại: {want}");
+        }
+    }
+    tui::run_tui(tui_app).await?;
+
+    Ok(())
     })
 }
 

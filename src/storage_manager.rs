@@ -150,14 +150,13 @@ pub fn relocate_storage_root(new_root: &Path) -> Result<(), String> {
     std::fs::create_dir_all(new_root)
         .map_err(|e| format!("Không thể tạo thư mục lưu trữ mới: {e}"))?;
     let probe = new_root.join(".zalo_storage_probe");
-    std::fs::write(&probe, b"ok").map_err(|e| format!("Thư mục mới không có quyền ghi: {e}"))?;
+    std::fs::write(&probe, b"ok")
+        .map_err(|e| format!("Thư mục mới không có quyền ghi: {e}"))?;
     let _ = std::fs::remove_file(&probe);
 
     let old_root = storage_root();
     let old_canon = old_root.canonicalize().unwrap_or_else(|_| old_root.clone());
-    let new_canon = new_root
-        .canonicalize()
-        .unwrap_or_else(|_| new_root.to_path_buf());
+    let new_canon = new_root.canonicalize().unwrap_or_else(|_| new_root.to_path_buf());
 
     if old_canon != new_canon {
         for sub in ["media", "cache"] {
@@ -461,7 +460,12 @@ fn disk_space_for_path(path: &Path) -> Option<(u64, u64)> {
         let mut total = 0u64;
         let mut total_free = 0u64;
         let ok = unsafe {
-            GetDiskFreeSpaceExW(wide.as_ptr(), &mut free_avail, &mut total, &mut total_free)
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free_avail,
+                &mut total,
+                &mut total_free,
+            )
         };
         if ok != 0 && total > 0 {
             return Some((total, free_avail));

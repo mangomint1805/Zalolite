@@ -349,10 +349,9 @@ fn render_sheet(xml: &str, shared: &[String]) -> Vec<String> {
                         flush_row(&mut cells, &mut rows);
                     }
                 } else if local_name_eq(&e, "c") {
-                    cell_is_shared = e
-                        .attributes()
-                        .filter_map(|a| a.ok())
-                        .any(|a| a.key.as_ref() == "t" && a.value.as_ref() == "s");
+                    cell_is_shared = e.attributes().filter_map(|a| a.ok()).any(|a| {
+                        a.key.as_ref() == "t" && a.value.as_ref() == "s"
+                    });
                     value.clear();
                 } else if local_name_eq(&e, "v") || local_name_eq(&e, "t") {
                     in_value = true;
@@ -485,7 +484,7 @@ where
 }
 
 fn extract_spreadsheet(bytes: &[u8], ext: &str) -> Result<String, String> {
-    use calamine::{open_workbook_auto_from_rs, open_workbook_from_rs, Ods, Xls, Xlsb, Xlsx};
+    use calamine::{Ods, Xls, Xlsb, Xlsx, open_workbook_auto_from_rs, open_workbook_from_rs};
     let res = match ext {
         "xls" => open_workbook_from_rs::<Xls<_>, _>(Cursor::new(bytes))
             .map_err(|e| e.to_string())
@@ -616,9 +615,9 @@ fn read_i32_le(b: &[u8], off: usize) -> Option<i32> {
 /// Decode single-byte Windows-1252 buffer into UTF-8.
 fn decode_cp1252(bytes: &[u8]) -> String {
     const MAP_80_9F: [char; 32] = [
-        '€', '\u{0081}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{008D}', 'Ž',
-        '\u{008F}', '\u{0090}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ',
-        '\u{009D}', 'ž', 'Ÿ',
+        '€', '\u{0081}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{008D}',
+        'Ž', '\u{008F}', '\u{0090}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›',
+        'œ', '\u{009D}', 'ž', 'Ÿ',
     ];
     let mut out = String::with_capacity(bytes.len());
     for &b in bytes {
@@ -685,9 +684,7 @@ fn parse_doc_piece_table<R: std::io::Read + std::io::Seek>(
     let cslw = read_u16_le(word, pos)? as usize;
     let rg_lw_pos = pos + 2;
     let ccp_text = if cslw >= 4 {
-        read_i32_le(word, rg_lw_pos + 12)
-            .map(|v| v.max(0) as u32)
-            .unwrap_or(0)
+        read_i32_le(word, rg_lw_pos + 12).map(|v| v.max(0) as u32).unwrap_or(0)
     } else {
         0
     };
@@ -702,11 +699,7 @@ fn parse_doc_piece_table<R: std::io::Read + std::io::Seek>(
     if lcb_clx == 0 {
         return None;
     }
-    let table_name = if (flags & 0x0200) != 0 {
-        "/1Table"
-    } else {
-        "/0Table"
-    };
+    let table_name = if (flags & 0x0200) != 0 { "/1Table" } else { "/0Table" };
     let table = read_cfb_stream(comp, table_name)?;
     let clx = table.get(fc_clx..fc_clx.checked_add(lcb_clx)?)?;
 
@@ -774,23 +767,7 @@ fn extract_ole_readable_text(data: &[u8]) -> String {
         let ch_opt = char::from_u32(code as u32);
         let is_readable = ch_opt.is_some_and(|c| {
             c.is_alphanumeric()
-                || matches!(
-                    c,
-                    ' ' | '\t'
-                        | '\n'
-                        | '\r'
-                        | '.'
-                        | ','
-                        | ':'
-                        | ';'
-                        | '-'
-                        | '/'
-                        | '('
-                        | ')'
-                        | '%'
-                        | '!'
-                        | '?'
-                )
+                || matches!(c, ' ' | '\t' | '\n' | '\r' | '.' | ',' | ':' | ';' | '-' | '/' | '(' | ')' | '%' | '!' | '?')
         });
         if is_readable && code >= 0x20 || matches!(code, 0x0D | 0x0A | 0x09) {
             cur_utf16.push(code);
@@ -890,26 +867,12 @@ fn walk_ppt_records(
             }
             if rec_type == 0x03EE {
                 let mut slide_lines = Vec::new();
-                walk_ppt_records(
-                    payload,
-                    true,
-                    &mut slide_lines,
-                    slides,
-                    loose_atoms,
-                    depth + 1,
-                );
+                walk_ppt_records(payload, true, &mut slide_lines, slides, loose_atoms, depth + 1);
                 if !slide_lines.is_empty() {
                     slides.push(slide_lines);
                 }
             } else {
-                walk_ppt_records(
-                    payload,
-                    in_slide,
-                    current_slide,
-                    slides,
-                    loose_atoms,
-                    depth + 1,
-                );
+                walk_ppt_records(payload, in_slide, current_slide, slides, loose_atoms, depth + 1);
             }
         } else if rec_type == 0x0FA0 {
             let text = normalize_multiline(&decode_utf16_le(payload).replace('\r', "\n"));

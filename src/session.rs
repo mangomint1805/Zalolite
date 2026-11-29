@@ -18,6 +18,7 @@ pub const ZPW_VER: &str = "694";
 pub const ZPW_TYPE: &str = "30";
 pub const CONFIG_DOMAIN: &str = "zaloapp.com";
 
+
 // ---------------------------------------------------------------------------
 // Client-Side Privacy Blocker (block outbound typing / delivered / seen)
 /// ---------------------------------------------------------------------------
@@ -832,10 +833,14 @@ impl Session {
         ];
         for (base_url, domain) in domain_seeds {
             if let Ok(url) = reqwest::Url::parse(base_url) {
-                self.jar
-                    .add_cookie_str(&format!("zpw_sek={v}; Domain={domain}; Path=/"), &url);
-                self.jar
-                    .add_cookie_str(&format!("zpw_sek={v}; Domain=.{domain}; Path=/"), &url);
+                self.jar.add_cookie_str(
+                    &format!("zpw_sek={v}; Domain={domain}; Path=/"),
+                    &url,
+                );
+                self.jar.add_cookie_str(
+                    &format!("zpw_sek={v}; Domain=.{domain}; Path=/"),
+                    &url,
+                );
             }
         }
         let hosts = [
@@ -1097,12 +1102,11 @@ impl Session {
         };
         // Session cũ lưu "DESKTOP" cứng (macOS không có COMPUTERNAME) — thay bằng
         // hostname thật để phone hiển thị/match đúng tên máy khi sync.
-        self.computer_name =
-            if saved.computer_name.trim().is_empty() || saved.computer_name == "DESKTOP" {
-                Self::real_computer_name()
-            } else {
-                saved.computer_name
-            };
+        self.computer_name = if saved.computer_name.trim().is_empty() || saved.computer_name == "DESKTOP" {
+            Self::real_computer_name()
+        } else {
+            saved.computer_name
+        };
         self.domains = saved.domains;
         // Older sessions stored the long-polling hosts in `chat` / `conversation`
         // when `zpw_chts_new` / `zpw_ctrs_new` overwrote the REST domains. Rescind

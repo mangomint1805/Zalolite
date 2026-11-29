@@ -364,10 +364,7 @@ fn validate_change_submit(
 }
 
 /// Validate Disable form current-passcode input before verifying against stored hash.
-fn validate_disable_submit(
-    current_mode: PasscodeMode,
-    current_val: &str,
-) -> Result<(), &'static str> {
+fn validate_disable_submit(current_mode: PasscodeMode, current_val: &str) -> Result<(), &'static str> {
     if current_val.is_empty() {
         return Err("Vui lòng nhập mã khoá hiện tại");
     }
@@ -471,12 +468,19 @@ fn resolve_settings_error_text(
 }
 
 /// Load a typed temporary UI state from `egui::Context` data store without holding nested locks.
-fn load_ctx_temp<T: Clone + Default + Send + Sync + 'static>(ctx: &egui::Context, key: &str) -> T {
+fn load_ctx_temp<T: Clone + Default + Send + Sync + 'static>(
+    ctx: &egui::Context,
+    key: &str,
+) -> T {
     ctx.data(|d| d.get_temp::<T>(Id::new(key)).unwrap_or_default())
 }
 
 /// Store a typed temporary UI state in `egui::Context` data store.
-fn save_ctx_temp<T: Clone + Send + Sync + 'static>(ctx: &egui::Context, key: &str, val: T) {
+fn save_ctx_temp<T: Clone + Send + Sync + 'static>(
+    ctx: &egui::Context,
+    key: &str,
+    val: T,
+) {
     ctx.data_mut(|d| d.insert_temp(Id::new(key), val));
 }
 
@@ -498,8 +502,7 @@ fn render_settings_panel_error(
     settings_error: &mut Option<String>,
 ) {
     let now_unix = crate::login::unix_now();
-    if let Some((err, active_lockout)) = resolve_settings_error_text(cfg, settings_error, now_unix)
-    {
+    if let Some((err, active_lockout)) = resolve_settings_error_text(cfg, settings_error, now_unix) {
         if active_lockout {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
@@ -571,9 +574,10 @@ fn render_field_header(
         if let Some(st) = status {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 let (fg, bg) = match st.tone {
-                    ValidationTone::Ok => {
-                        (pal.accent_online, pal.accent_online.linear_multiply(0.14))
-                    }
+                    ValidationTone::Ok => (
+                        pal.accent_online,
+                        pal.accent_online.linear_multiply(0.14),
+                    ),
                     ValidationTone::Pending => (
                         if pal.is_dark {
                             pal.primary_hover
@@ -740,11 +744,8 @@ fn render_pin4_lockout_boxes(ui: &mut egui::Ui, pal: &ThemePalette) {
         ui.spacing_mut().item_spacing.x = gap;
         for _ in 0..4 {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(box_w, box_h), Sense::hover());
-            ui.painter().rect_filled(
-                rect,
-                Rounding::same(9.0),
-                pal.bg_input.linear_multiply(0.75),
-            );
+            ui.painter()
+                .rect_filled(rect, Rounding::same(9.0), pal.bg_input.linear_multiply(0.75));
             ui.painter().rect_stroke(
                 rect,
                 Rounding::same(9.0),
@@ -796,7 +797,8 @@ fn render_pin4_entry(
         }
         ui.spacing_mut().item_spacing.x = gap;
         for idx in 0..4 {
-            let (rect, raw_resp) = ui.allocate_exact_size(Vec2::new(box_w, box_h), Sense::click());
+            let (rect, raw_resp) =
+                ui.allocate_exact_size(Vec2::new(box_w, box_h), Sense::click());
             if first_box_rect.is_none() {
                 first_box_rect = Some(rect);
             }
@@ -815,8 +817,7 @@ fn render_pin4_entry(
                 ui.painter().rect_filled(
                     rect,
                     Rounding::same(9.0),
-                    pal.primary
-                        .linear_multiply(if pal.is_dark { 0.14 } else { 0.08 }),
+                    pal.primary.linear_multiply(if pal.is_dark { 0.14 } else { 0.08 }),
                 );
             }
 
@@ -859,7 +860,10 @@ fn render_pin4_entry(
             } else if is_active {
                 let c = rect.center();
                 ui.painter().line_segment(
-                    [Pos2::new(c.x, c.y - 8.0), Pos2::new(c.x, c.y + 8.0)],
+                    [
+                        Pos2::new(c.x, c.y - 8.0),
+                        Pos2::new(c.x, c.y + 8.0),
+                    ],
                     Stroke::new(1.8_f32, pal.primary),
                 );
             } else {
@@ -899,8 +903,12 @@ fn render_pin4_entry(
             ui.spacing_mut().item_spacing.x = 8.0;
             let helper_resp = ui
                 .add(
-                    egui::Label::new(RichText::new(helper_txt).color(pal.text_muted).size(11.8))
-                        .sense(Sense::click()),
+                    egui::Label::new(
+                        RichText::new(helper_txt)
+                            .color(pal.text_muted)
+                            .size(11.8),
+                    )
+                    .sense(Sense::click()),
                 )
                 .on_hover_cursor(CursorIcon::PointingHand);
             if helper_resp.clicked() {
@@ -1014,10 +1022,15 @@ fn render_submit_button(
             Stroke::new(1.0_f32, pal.border),
         )
     };
-    let btn = egui::Button::new(RichText::new(label).color(text_col).size(12.8).strong())
-        .fill(fill)
-        .stroke(stroke)
-        .rounding(Rounding::same(6.0));
+    let btn = egui::Button::new(
+        RichText::new(label)
+            .color(text_col)
+            .size(12.8)
+            .strong(),
+    )
+    .fill(fill)
+    .stroke(stroke)
+    .rounding(Rounding::same(6.0));
     let mut resp = ui.add(btn).on_hover_cursor(CursorIcon::PointingHand);
     if let Some(reason) = readiness_hint {
         resp = resp.on_hover_text(reason);
@@ -1050,9 +1063,7 @@ fn track_and_advance_focus(
 }
 
 /// Persistent Vietnamese field labels and hint strings for Setup and Change flows.
-fn passcode_field_copy(
-    mode: PasscodeMode,
-) -> (&'static str, &'static str, &'static str, &'static str) {
+fn passcode_field_copy(mode: PasscodeMode) -> (&'static str, &'static str, &'static str, &'static str) {
     match mode {
         PasscodeMode::Pin4 => (
             "Mã PIN mới",
@@ -1139,10 +1150,7 @@ fn render_new_and_confirm_fields(
         None,
     );
 
-    (
-        new_out.changed || confirm_out.changed,
-        confirm_out.enter_pressed,
-    )
+    (new_out.changed || confirm_out.changed, confirm_out.enter_pressed)
 }
 
 /// Render collapsible quick auto-lock defaults inside the Quick-Setup Modal.
@@ -1191,7 +1199,10 @@ fn render_setup_quick_defaults(
                 13.0,
                 pal.text_secondary,
             );
-            if hdr_resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            if hdr_resp
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .clicked()
+            {
                 state.auto_options_expanded = !state.auto_options_expanded;
             }
 
@@ -1287,7 +1298,11 @@ impl ZaloGuiApp {
     }
 
     /// Render the dedicated frosted-backdrop Quick-Setup Modal when open.
-    pub(super) fn render_app_lock_setup_modal(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+    pub(super) fn render_app_lock_setup_modal(
+        &mut self,
+        ctx: &egui::Context,
+        pal: &ThemePalette,
+    ) {
         let mut state: AppLockSetupModalState = load_ctx_temp(ctx, APP_LOCK_SETUP_STATE_KEY);
         if !state.open {
             return;
@@ -2052,8 +2067,7 @@ impl ZaloGuiApp {
                 } else {
                     None
                 },
-                last_focused_step: if self.app_lock_ui.settings_action
-                    != AppLockSettingsAction::Idle
+                last_focused_step: if self.app_lock_ui.settings_action != AppLockSettingsAction::Idle
                 {
                     Some(0)
                 } else {

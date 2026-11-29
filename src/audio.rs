@@ -83,7 +83,10 @@ pub(crate) fn voice_temp_dir(tag: i64) -> Result<std::path::PathBuf> {
         } else {
             format!("{tag}-{attempt}")
         };
-        let dir = base.join(format!("ctdozlite-voice-{}-{suffix}", std::process::id()));
+        let dir = base.join(format!(
+            "ctdozlite-voice-{}-{suffix}",
+            std::process::id()
+        ));
         // Từ chối symlink có sẵn (kẻ khác gài sẵn link trỏ ra ngoài).
         if let Ok(meta) = std::fs::symlink_metadata(&dir) {
             if meta.file_type().is_symlink() {
@@ -190,7 +193,12 @@ struct RecIngest {
 
 /// Downmix interleaved `data` (mỗi frame `channels` mẫu) về mono, resample về
 /// 16 kHz, append vào `pcm`, cập nhật meter. `sample` convert 1 mẫu về f32.
-fn ingest_interleaved<S: Copy>(st: &RecIngest, data: &[S], channels: usize, sample: fn(S) -> f32) {
+fn ingest_interleaved<S: Copy>(
+    st: &RecIngest,
+    data: &[S],
+    channels: usize,
+    sample: fn(S) -> f32,
+) {
     if st.stop.load(Ordering::Relaxed) {
         return;
     }
@@ -278,7 +286,8 @@ impl VoiceRecorder {
         let sample_format = in_cfg.sample_format();
         let in_cfg_std: cpal::StreamConfig = in_cfg.into();
         let pcm: Arc<Mutex<Vec<f32>>> = Arc::new(Mutex::new(Vec::with_capacity(16000 * 8)));
-        let resamp: Arc<Mutex<RecResampler>> = Arc::new(Mutex::new(RecResampler::new(in_rate)));
+        let resamp: Arc<Mutex<RecResampler>> =
+            Arc::new(Mutex::new(RecResampler::new(in_rate)));
         let last_peak: Arc<Mutex<f32>> = Arc::new(Mutex::new(0.0));
         let stop = Arc::new(AtomicBool::new(false));
         let st = RecIngest {
@@ -294,8 +303,7 @@ impl VoiceRecorder {
                 if let Ok(mut g) = err_cb.lock() {
                     if g.is_none() {
                         *g = Some(
-                            mic_friendly_error("Lỗi micro khi đang thu", &e.to_string())
-                                .to_string(),
+                            mic_friendly_error("Lỗi micro khi đang thu", &e.to_string()).to_string(),
                         );
                     }
                 }
@@ -496,23 +504,9 @@ pub fn encode_mono_aac_16k(
     let path = dir.join(format!("ctdozlite_voice_{tag}.aac"));
     let spawn_r = std::process::Command::new("ffmpeg")
         .args([
-            "-y",
-            "-loglevel",
-            "error",
-            "-f",
-            "f32le",
-            "-ar",
-            "16000",
-            "-ac",
-            "1",
-            "-i",
-            "pipe:0",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "64k",
-            "-f",
-            "adts",
+            "-y", "-loglevel", "error",
+            "-f", "f32le", "-ar", "16000", "-ac", "1", "-i", "pipe:0",
+            "-c:a", "aac", "-b:a", "64k", "-f", "adts",
             path.to_string_lossy().as_ref(),
         ])
         .stdin(std::process::Stdio::piped())
@@ -545,9 +539,7 @@ pub fn encode_mono_aac_16k(
         let _ = std::fs::remove_dir(&dir);
         return Err(e);
     }
-    let status = child
-        .wait()
-        .map_err(|e| anyhow::anyhow!("ffmpeg lỗi ({e})"))?;
+    let status = child.wait().map_err(|e| anyhow::anyhow!("ffmpeg lỗi ({e})"))?;
     if !status.success() || path.metadata().map(|m| m.len()).unwrap_or(0) == 0 {
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir(&dir);
