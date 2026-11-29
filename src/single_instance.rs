@@ -4,7 +4,8 @@
 //! `ctdozlite.sock`, both in the data folder. A second launch finds the lock held, asks the
 //! running GUI to show its window through the socket, and exits. The TUI and headless modes
 //! take no lock: they are run on purpose from a terminal, so a running GUI must not stop them.
-//! On non-Unix targets this module is a no-op and every launch runs.
+//! On Windows a named mutex plays the lock's role and a named auto-reset event carries the
+//! "show your window" request; both names are derived from the data folder path.
 
 use std::path::Path;
 
@@ -30,6 +31,94 @@ pub struct InstanceGuard {
     _lock: std::fs::File,
     #[cfg(unix)]
     listener: Option<std::os::unix::net::UnixListener>,
+    /// Named mutex marking the running GUI; Windows releases it when the process exits.
+    #[cfg(windows)]
+    _mutex: win::Handle,
+    /// Named event a second launch signals to ask for the window.
+    #[cfg(windows)]
+    show_event: Option<win::Handle>,
+}
+
+/// Set when a second launch asked for the window; the GUI also restores it from the tray.
+pub static SHOW_REQUESTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[cfg(windows)]
+mod win {
+    use std::path::Path;
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+    use windows_sys::Win32::System::Threading::{
+        CreateEventW, CreateMutexW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
+        INFINITE,
+    };
+
+    /// Owned Win32 handle, closed on drop.
+    pub struct Handle(pub HANDLE);
+    // SAFETY: Kernel object handles may be used and closed from any thread.
+    unsafe impl Send for Handle {}
+    impl Drop for Handle {
+        fn drop(&mut self) {
+            // SAFETY: `self.0` is a handle this process opened and has not closed.
+            unsafe { CloseHandle(self.0) };
+        }
+    }
+
+    /// Session-local object name unique to the data folder.
+    fn object_name(dir: &Path, kind: &str) -> Vec<u16> {
+        let full = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let key = full.to_string_lossy().to_lowercase();
+        // FNV-1a keeps the name short and free of path separators.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in key.bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        format!("Local\\Zalolite-{kind}-{hash:016x}")
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect()
+    }
+
+    /// `Ok(None)` when another process already owns the mutex.
+    pub fn create_mutex(dir: &Path) -> std::io::Result<Option<Handle>> {
+        let name = object_name(dir, "lock");
+        // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the call.
+        let handle = unsafe { CreateMutexW(std::ptr::null(), 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: Reads this thread's last error, set by `CreateMutexW` above.
+        let existed = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+        let handle = Handle(handle);
+        Ok(if existed { None } else { Some(handle) })
+    }
+
+    pub fn create_show_event(dir: &Path) -> Option<Handle> {
+        let name = object_name(dir, "show");
+        // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the call.
+        let handle = unsafe { CreateEventW(std::ptr::null(), 0, 0, name.as_ptr()) };
+        (!handle.is_null()).then(|| Handle(handle))
+    }
+
+    pub fn signal_show_event(dir: &Path) -> std::io::Result<()> {
+        let name = object_name(dir, "show");
+        // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the call.
+        let handle = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let handle = Handle(handle);
+        // SAFETY: `handle` is an open event handle with EVENT_MODIFY_STATE access.
+        if unsafe { SetEvent(handle.0) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// Block until the show event is signalled; false when the wait fails.
+    pub fn wait(handle: &Handle) -> bool {
+        // SAFETY: `handle` is an open event handle owned by the caller.
+        unsafe { WaitForSingleObject(handle.0, INFINITE) == 0 }
+    }
 }
 
 /// Try to become the only GUI process for `dir`. Never blocks.
@@ -76,11 +165,26 @@ pub fn acquire(dir: &Path) -> std::io::Result<Acquired> {
     }))
 }
 
-/// No-op on targets without `flock`: every launch is primary.
+/// Try to become the only GUI process for `dir` through a named mutex. Never blocks.
+///
+/// # Errors
+/// Returns an error when the mutex cannot be created. Callers should fail open.
+#[cfg(windows)]
+pub fn acquire(dir: &Path) -> std::io::Result<Acquired> {
+    let Some(mutex) = win::create_mutex(dir)? else {
+        return Ok(Acquired::AlreadyRunning);
+    };
+    Ok(Acquired::Primary(InstanceGuard {
+        _mutex: mutex,
+        show_event: win::create_show_event(dir),
+    }))
+}
+
+/// No-op on other targets: every launch is primary.
 ///
 /// # Errors
 /// Never fails.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn acquire(_dir: &Path) -> std::io::Result<Acquired> {
     Ok(Acquired::Primary(InstanceGuard {}))
 }
@@ -96,11 +200,20 @@ pub fn notify_running(dir: &Path) -> std::io::Result<()> {
     stream.write_all(SHOW_REQUEST)
 }
 
-/// No-op on targets without the show socket.
+/// Ask the GUI that owns the mutex for `dir` to show its window.
+///
+/// # Errors
+/// Returns an error when the running GUI has no show event (older build).
+#[cfg(windows)]
+pub fn notify_running(dir: &Path) -> std::io::Result<()> {
+    win::signal_show_event(dir)
+}
+
+/// No-op on other targets.
 ///
 /// # Errors
 /// Never fails.
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 pub fn notify_running(_dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
@@ -119,7 +232,20 @@ impl InstanceGuard {
                 crate::logger::log_error("single_instance::spawn_show_listener", &err.to_string());
             }
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        if let Some(event) = self.show_event.take() {
+            let spawned = std::thread::Builder::new()
+                .name("ctdozlite-instance".into())
+                .spawn(move || {
+                    while win::wait(&event) {
+                        on_show();
+                    }
+                });
+            if let Err(err) = spawned {
+                crate::logger::log_error("single_instance::spawn_show_listener", &err.to_string());
+            }
+        }
+        #[cfg(not(any(unix, windows)))]
         let _ = on_show;
     }
 }
@@ -151,6 +277,7 @@ fn serve(listener: std::os::unix::net::UnixListener, on_show: impl Fn()) {
 /// Bring the GUI window back from the tray, a minimized state, or behind other windows.
 pub fn show_window(ctx: &eframe::egui::Context) {
     use eframe::egui::ViewportCommand;
+    SHOW_REQUESTED.store(true, std::sync::atomic::Ordering::Relaxed);
     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(ViewportCommand::Focus);

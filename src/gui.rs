@@ -151,6 +151,43 @@ mod win32_frameless {
 
     const WM_STYLECHANGING: u32 = 0x007C;
     const WM_NCDESTROY: u32 = 0x0082;
+    const WM_CHAR: u32 = 0x0102;
+
+    /// High surrogate of a supplementary character waiting for its low half (0 = none).
+    static PENDING_HIGH_SURROGATE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    /// Characters outside the BMP rebuilt from `WM_CHAR` surrogate pairs.
+    ///
+    /// Tools such as EVKey macros type emoji with `SendInput(KEYEVENTF_UNICODE)`, one key event
+    /// per UTF-16 half. winit 0.30 finalizes each half as its own key event, fails to decode the
+    /// lone surrogate and drops the text, so the pair is rebuilt here and fed to egui through
+    /// `raw_input_hook`.
+    static SURROGATE_TEXT: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+    fn track_char_surrogates(w_param: usize) {
+        use std::sync::atomic::Ordering;
+        let unit = w_param as u32;
+        if (0xD800..=0xDBFF).contains(&unit) {
+            PENDING_HIGH_SURROGATE.store(unit, Ordering::Relaxed);
+        } else if (0xDC00..=0xDFFF).contains(&unit) {
+            let high = PENDING_HIGH_SURROGATE.swap(0, Ordering::Relaxed);
+            if high != 0 {
+                let code = 0x10000 + ((high - 0xD800) << 10) + (unit - 0xDC00);
+                if let Some(ch) = char::from_u32(code) {
+                    SURROGATE_TEXT
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push(ch.to_string());
+                }
+            }
+        } else {
+            PENDING_HIGH_SURROGATE.store(0, Ordering::Relaxed);
+        }
+    }
+
+    /// Text rebuilt from surrogate pairs since the last frame.
+    pub(super) fn take_surrogate_text() -> Vec<String> {
+        std::mem::take(&mut *SURROGATE_TEXT.lock().unwrap_or_else(|e| e.into_inner()))
+    }
 
     // winit 0.30 keeps WS_CAPTION | WS_THICKFRAME and WS_EX_WINDOWEDGE even for undecorated
     // windows. Intel/hybrid WGL drivers use AdjustWindowRectEx on those bits and shift rendering,
@@ -334,6 +371,9 @@ mod win32_frameless {
         w_param: usize,
         l_param: isize,
     ) -> isize {
+        if msg == WM_CHAR {
+            track_char_surrogates(w_param);
+        }
         if msg == WM_STYLECHANGING && l_param != 0 {
             // Win32 places `GWL_STYLE` (-16) / `GWL_EXSTYLE` (-20) in the low 32 bits of `w_param`.
             let style_kind = w_param as i32;
@@ -5962,6 +6002,13 @@ fn file_uri(path: &str) -> String {
 // Main eframe::App Implementation
 
 impl eframe::App for ZaloGuiApp {
+    #[cfg(target_os = "windows")]
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        for text in win32_frameless::take_surrogate_text() {
+            raw_input.events.push(egui::Event::Text(text));
+        }
+    }
+
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.update_frame(ctx, frame);
         if !ctx.will_discard() && !self.is_parked_in_windows_tray() {
@@ -7830,6 +7877,12 @@ impl ZaloGuiApp {
             .windows_tray
             .as_ref()
             .and_then(windows_tray::Tray::take_action);
+        // A second launch asked for the window: bring it back from the tray as well.
+        if crate::single_instance::SHOW_REQUESTED.swap(false, std::sync::atomic::Ordering::Relaxed)
+            && !self.allow_quit
+        {
+            self.restore_windows_tray(ctx);
+        }
         match action {
             Some(Action::Open) if !self.allow_quit => self.restore_windows_tray(ctx),
             Some(Action::ExplorerRestarted)
