@@ -1800,14 +1800,19 @@ impl ZaloGuiApp {
                                     }
                                 }
                                 if let Some(ref lbl) = cur_label {
-                                    let tag_col = match lbl.as_str() {
+                                    let server_col = self.conv_labels.as_ref().and_then(|l| {
+                                        l.views().into_iter().find(|v| &v.name == lbl).map(|v| {
+                                            Color32::from_rgb(v.color[0], v.color[1], v.color[2])
+                                        })
+                                    });
+                                    let tag_col = if let Some(c) = server_col { c } else { match lbl.as_str() {
                                         "Khách hàng" => Color32::from_rgb(239, 68, 68),
                                         "Gia đình" => Color32::from_rgb(34, 197, 94),
                                         "Công việc" => Color32::from_rgb(249, 115, 22),
                                         "Bạn bè" => Color32::from_rgb(168, 85, 247),
                                         "Trả lời sau" => Color32::from_rgb(234, 179, 8),
                                         _ => Color32::from_rgb(59, 130, 246),
-                                    };
+                                    } };
                                     ui.painter().circle_filled(
                                         Pos2::new(text_left - 8.0, row_rect.top() + 39.5),
                                         3.5,
@@ -2044,15 +2049,29 @@ impl ZaloGuiApp {
                                         ui.set_min_width(185.0);
                                         ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
                                         ui.spacing_mut().button_padding = Vec2::new(10.0, 6.0);
-                                        let categories = [
-                                            ("Khách hàng", Color32::from_rgb(239, 68, 68)),
-                                            ("Gia đình", Color32::from_rgb(34, 197, 94)),
-                                            ("Công việc", Color32::from_rgb(249, 115, 22)),
-                                            ("Bạn bè", Color32::from_rgb(168, 85, 247)),
-                                            ("Trả lời sau", Color32::from_rgb(234, 179, 8)),
-                                            ("Đồng nghiệp", Color32::from_rgb(59, 130, 246)),
-                                        ];
-                                        for (cat_name, dot_col) in categories {
+                                        let server_views = self
+                                            .conv_labels
+                                            .as_ref()
+                                            .map(|l| l.views())
+                                            .unwrap_or_default();
+                                        let categories: Vec<(String, Color32)> = if server_views.is_empty() {
+                                            vec![
+                                                ("Khách hàng".into(), Color32::from_rgb(239, 68, 68)),
+                                                ("Gia đình".into(), Color32::from_rgb(34, 197, 94)),
+                                                ("Công việc".into(), Color32::from_rgb(249, 115, 22)),
+                                                ("Bạn bè".into(), Color32::from_rgb(168, 85, 247)),
+                                                ("Trả lời sau".into(), Color32::from_rgb(234, 179, 8)),
+                                                ("Đồng nghiệp".into(), Color32::from_rgb(59, 130, 246)),
+                                            ]
+                                        } else {
+                                            server_views
+                                                .iter()
+                                                .map(|v| (v.name.clone(), Color32::from_rgb(v.color[0], v.color[1], v.color[2])))
+                                                .collect()
+                                        };
+                                        for (cat_name, dot_col) in &categories {
+                                            let cat_name = cat_name.as_str();
+                                            let dot_col = *dot_col;
                                             let is_cur = cur_label.as_deref() == Some(cat_name);
                                             let txt = if is_cur {
                                                 format!("● {cat_name}  {}", lucide::CHECK)
@@ -2595,6 +2614,22 @@ impl ZaloGuiApp {
                             }
                         }
                         ThreadCtxAction::SetLabel(tid, lbl_opt) => {
+                            if let Some(views) = self.conv_labels.as_ref().map(|l| l.views()).filter(|v| !v.is_empty()) {
+                                let label_id = lbl_opt.as_ref().and_then(|name| {
+                                    views
+                                        .iter()
+                                        .find(|v| &v.name == name)
+                                        .map(|v| v.id)
+                                });
+                                let is_group = self.threads.iter().find(|t| t.id == tid).is_some_and(|t| t.is_group);
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::SetConvLabel {
+                                        thread_id: tid.clone(),
+                                        is_group,
+                                        label_id,
+                                    });
+                                }
+                            }
                             if let Some(lbl) = lbl_opt {
                                 self.settings.thread_labels.insert(tid, lbl.clone());
                                 self.show_toast(format!("🏷️ Đã phân loại: {lbl}"));

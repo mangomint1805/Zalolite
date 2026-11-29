@@ -12199,3 +12199,175 @@ pub fn group_link_from_response(resp: &Value) -> Option<String> {
         .filter(|l| enabled != 0 && l.starts_with("http"))
         .map(str::to_string)
 }
+
+/// Server-side conversation labels ("Phân loại") as Zalo stores them for the account.
+///
+/// `raw` keeps every label object exactly as the server sent it, so writing back only moves
+/// conversation IDs between labels and never drops fields this client does not understand.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ConvLabels {
+    pub version: i64,
+    pub raw: Vec<Value>,
+}
+
+/// One label resolved for display.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConvLabelView {
+    pub id: i64,
+    pub name: String,
+    pub color: [u8; 3],
+    pub emoji: String,
+}
+
+/// Conversation key Zalo uses inside `conversations`: `g<groupId>` for groups, the user ID otherwise.
+pub fn conv_label_key(thread_id: &str, is_group: bool) -> String {
+    let bare = thread_id.trim_start_matches("group_").trim_start_matches('g');
+    if is_group {
+        format!("g{bare}")
+    } else {
+        thread_id.to_string()
+    }
+}
+
+/// Built-in label names (`textKey`) in Zalo PC's Vietnamese strings.
+fn conv_label_default_name(text_key: &str) -> Option<&'static str> {
+    Some(match text_key {
+        "STR_LABEL_CUST" => "Khách hàng",
+        "STR_LABEL_FAMILY" => "Gia đình",
+        "STR_LABEL_WORK" => "Công việc",
+        "STR_LABEL_FRIEND" => "Bạn bè",
+        "STR_LABEL_REPLY_LATER" | "STR_LABEL_REPLYLATER" => "Trả lời sau",
+        "STR_LABEL_COWORKER" => "Đồng nghiệp",
+        _ => return None,
+    })
+}
+
+impl ConvLabels {
+    /// Parse a `convlabel/get` or `convlabel/update` response (`data` and `labelData` may be JSON strings).
+    pub fn from_response(resp: &Value) -> Option<Self> {
+        fn unstring(v: &Value) -> Option<Value> {
+            match v.as_str() {
+                Some(t) => serde_json::from_str(t).ok(),
+                None => Some(v.clone()),
+            }
+        }
+        let data = unstring(resp.get("data").unwrap_or(resp))?;
+        let label_data = unstring(data.get("labelData")?)?;
+        let raw = match label_data {
+            Value::Array(items) => items,
+            Value::Object(map) => map.into_iter().map(|(_, v)| v).collect(),
+            _ => return None,
+        };
+        let version = data.get("version").and_then(Value::as_i64).unwrap_or(0);
+        Some(Self { version, raw })
+    }
+
+    pub fn views(&self) -> Vec<ConvLabelView> {
+        let mut out: Vec<(i64, ConvLabelView)> = self
+            .raw
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, l)| {
+                let id = l.get("id").and_then(Value::as_i64)?;
+                let name = l
+                    .get("textKey")
+                    .and_then(Value::as_str)
+                    .and_then(conv_label_default_name)
+                    .map(str::to_string)
+                    .or_else(|| l.get("text").and_then(Value::as_str).map(str::to_string))
+                    .filter(|n| !n.trim().is_empty())?;
+                let color = l
+                    .get("color")
+                    .and_then(Value::as_str)
+                    .and_then(|c| u32::from_str_radix(c.trim_start_matches('#'), 16).ok())
+                    .map_or([96, 165, 250], |rgb| [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]);
+                let emoji = l.get("emoji").and_then(Value::as_str).unwrap_or_default().to_string();
+                let offset = l.get("offset").and_then(Value::as_i64).unwrap_or(idx as i64);
+                Some((offset, ConvLabelView { id, name, color, emoji }))
+            })
+            .collect();
+        out.sort_by_key(|(o, _)| *o);
+        out.into_iter().map(|(_, v)| v).collect()
+    }
+
+    /// Label ID assigned to a conversation key, if any.
+    pub fn label_of(&self, key: &str) -> Option<i64> {
+        self.raw.iter().find_map(|l| {
+            let convs = l.get("conversations")?.as_array()?;
+            convs
+                .iter()
+                .any(|c| c.as_str() == Some(key))
+                .then(|| l.get("id").and_then(Value::as_i64))
+                .flatten()
+        })
+    }
+
+    /// Copy with `key` moved to `label_id` (or removed from every label when `None`).
+    pub fn with_assignment(&self, key: &str, label_id: Option<i64>) -> Self {
+        let mut next = self.clone();
+        for l in &mut next.raw {
+            let is_target = label_id.is_some() && l.get("id").and_then(Value::as_i64) == label_id;
+            let Some(obj) = l.as_object_mut() else { continue };
+            let convs = obj.entry("conversations").or_insert_with(|| Value::Array(Vec::new()));
+            if let Some(arr) = convs.as_array_mut() {
+                arr.retain(|c| c.as_str() != Some(key));
+                if is_target {
+                    arr.push(Value::String(key.to_string()));
+                }
+            }
+        }
+        next
+    }
+}
+
+fn label_host(s: &Session) -> String {
+    s.domains
+        .service_map_candidates
+        .get("label")
+        .and_then(|v| v.first())
+        .cloned()
+        .unwrap_or_else(|| "https://label-wpa.chat.zalo.me".to_string())
+}
+
+/// Fetch the account's conversation labels (`getConversationLabel`, cmd `12161`).
+pub async fn get_conv_labels(s: &Session) -> Result<ConvLabels> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let params = s.encoded_params(&json!({ "imei": s.imei }))?;
+    let url = format!(
+        "{}/api/convlabel/get?{}&params={params}",
+        label_host(s).trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.get(&url).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = resp.get("error_code").and_then(Value::as_i64).filter(|c| *c != 0) {
+        anyhow::bail!("Không tải được phân loại (mã {code})");
+    }
+    ConvLabels::from_response(&resp).ok_or_else(|| anyhow::anyhow!("Dữ liệu phân loại không hợp lệ"))
+}
+
+/// Save the whole label list (`updateConversationLabel`, cmd `12160`); returns the server's copy.
+pub async fn update_conv_labels(s: &Session, labels: &ConvLabels) -> Result<ConvLabels> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({
+        "labelData": Value::Array(labels.raw.clone()).to_string(),
+        "version": labels.version,
+        "imei": s.imei,
+    });
+    let params = s.encoded_params(&body)?;
+    let url = format!(
+        "{}/api/convlabel/update?{}",
+        label_host(s).trim_end_matches('/'),
+        s.common_params()
+    );
+    let resp = s.post_form(&url, format!("params={params}")).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = resp.get("error_code").and_then(Value::as_i64).filter(|c| *c != 0) {
+        anyhow::bail!("Không lưu được phân loại (mã {code})");
+    }
+    Ok(ConvLabels::from_response(&resp).unwrap_or_else(|| labels.clone()))
+}

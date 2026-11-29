@@ -209,6 +209,27 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Take the account's labels from Zalo as the source of truth for "Phân loại".
+    pub(super) fn apply_conv_labels(&mut self, labels: crate::chat::ConvLabels) {
+        let views = labels.views();
+        if !views.is_empty() {
+            let names: std::collections::HashMap<i64, String> =
+                views.iter().map(|v| (v.id, v.name.clone())).collect();
+            let mut map = std::collections::HashMap::new();
+            for t in &self.threads {
+                let key = crate::chat::conv_label_key(&t.id, t.is_group);
+                if let Some(name) = labels.label_of(&key).and_then(|id| names.get(&id)) {
+                    map.insert(t.id.clone(), name.clone());
+                }
+            }
+            if map != self.settings.thread_labels {
+                self.settings.thread_labels = map;
+                self.settings.save();
+            }
+        }
+        self.conv_labels = Some(labels);
+    }
+
     /// Draw whichever group dialog is open.
     pub(super) fn render_group_admin_dialogs(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let width = (ctx.screen_rect().width() - 32.0).clamp(280.0, 420.0);

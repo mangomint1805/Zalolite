@@ -609,6 +609,14 @@ pub enum WorkerCmd {
         last_cli_msg_id: String,
     },
     /// Rời nhóm Zalo (endpoint `/api/group/leave`, cmd 11189)
+    /// Load the account's conversation labels.
+    FetchConvLabels,
+    /// Put a conversation under a label (`None` removes it) and save to Zalo.
+    SetConvLabel {
+        thread_id: String,
+        is_group: bool,
+        label_id: Option<i64>,
+    },
     /// Create or manage a group (see `group_admin`).
     GroupAdmin(super::group_admin::GroupAdminOp),
     LeaveGroup {
@@ -2398,6 +2406,48 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 .await;
                             });
                         }
+                        WorkerCmd::FetchConvLabels => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let egui_ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let res = crate::chat::get_conv_labels(&s).await.map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::ConvLabelsLoaded(res));
+                                egui_ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::SetConvLabel { thread_id, is_group, label_id } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let egui_ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                // Start from the server's latest copy so the version matches and
+                                // edits made on other devices are kept.
+                                let res = async {
+                                    let current = crate::chat::get_conv_labels(&s).await?;
+                                    // Never write back an empty or mismatched list: the update
+                                    // replaces every label on the account.
+                                    if current.raw.is_empty() {
+                                        anyhow::bail!("tài khoản chưa có thẻ phân loại nào");
+                                    }
+                                    if let Some(id) = label_id {
+                                        if !current.views().iter().any(|v| v.id == id) {
+                                            anyhow::bail!("thẻ phân loại không còn tồn tại");
+                                        }
+                                    }
+                                    let key = crate::chat::conv_label_key(&thread_id, is_group);
+                                    let next = current.with_assignment(&key, label_id);
+                                    crate::chat::update_conv_labels(&s, &next).await?;
+                                    crate::chat::get_conv_labels(&s).await
+                                }
+                                .await
+                                .map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::ConvLabelsLoaded(res));
+                                egui_ctx_clone.request_repaint();
+                            });
+                        }
                         WorkerCmd::GroupAdmin(op) => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
@@ -2722,6 +2772,21 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         }
                         ref cmd @ (WorkerCmd::RefreshThreads | WorkerCmd::RefreshThreadsManual) => {
                             let manual = matches!(cmd, WorkerCmd::RefreshThreadsManual);
+                            {
+                                let session_clone = session.clone();
+                                let gui_tx_clone = gui_tx.clone();
+                                let egui_ctx_clone = egui_ctx.clone();
+                                tokio::spawn(async move {
+                                    let s = session_clone.lock().await.clone();
+                                    if s.login.is_some() {
+                                        let res = crate::chat::get_conv_labels(&s)
+                                            .await
+                                            .map_err(|e| e.to_string());
+                                        let _ = gui_tx_clone.send(GuiEvent::ConvLabelsLoaded(res));
+                                        egui_ctx_clone.request_repaint();
+                                    }
+                                });
+                            }
                             let session_clone = session.clone();
                             let poll_clone = poll_state.clone();
                             let gui_tx_clone = gui_tx.clone();

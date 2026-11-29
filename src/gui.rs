@@ -1038,6 +1038,8 @@ pub enum GuiEvent {
     ScriptToast { thread_id: String, message: String },
     /// Kết quả rời nhóm gửi từ worker thread
     /// A create/rename/kick/disband/link request finished.
+    /// Account conversation labels loaded or saved.
+    ConvLabelsLoaded(Result<crate::chat::ConvLabels, String>),
     GroupAdminDone {
         op: group_admin::GroupAdminOp,
         result: Result<Option<String>, String>,
@@ -2011,6 +2013,8 @@ pub struct ZaloGuiApp {
     checking_friend_status: HashSet<String>,
     group_members_map: HashMap<String, Vec<crate::chat::SidebarMember>>,
     group_admin_ui: group_admin::GroupAdminUi,
+    /// Account labels ("Phân loại") synced from Zalo; `None` until first load.
+    conv_labels: Option<crate::chat::ConvLabels>,
     group_links: HashMap<String, group_admin::GroupLinkState>,
     fetching_group_members: HashSet<String>,
     group_member_search: String,
@@ -2432,6 +2436,7 @@ impl ZaloGuiApp {
             checking_friend_status: HashSet::new(),
             group_members_map: HashMap::new(),
             group_admin_ui: group_admin::GroupAdminUi::Closed,
+            conv_labels: None,
             group_links: HashMap::new(),
             fetching_group_members: HashSet::new(),
             group_member_search: String::new(),
@@ -5302,6 +5307,15 @@ impl ZaloGuiApp {
                 GuiEvent::ScriptToast { message, .. } => {
                     self.show_toast(self.mask_toast_if_locked("Thông báo mới", message));
                 }
+                GuiEvent::ConvLabelsLoaded(result) => match result {
+                    Ok(labels) => self.apply_conv_labels(labels),
+                    Err(err) => {
+                        crate::logger::log_error("gui::conv_labels", &err);
+                        if self.conv_labels.is_some() {
+                            self.show_toast(format!("Phân loại: {err}"));
+                        }
+                    }
+                },
                 GuiEvent::GroupAdminDone { op, result } => {
                     self.on_group_admin_done(op, result);
                 }
