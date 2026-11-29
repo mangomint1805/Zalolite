@@ -2586,10 +2586,18 @@ impl ZaloGuiApp {
                             };
                             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
                             if let Some(tx) = WORKER_TX.get() {
+                                let last = self
+                                    .threads
+                                    .iter()
+                                    .find(|t| t.id == tid)
+                                    .and_then(|t| t.messages.last())
+                                    .filter(|m| !m.client_message_id.is_empty())
+                                    .map(|m| (m.client_message_id.clone(), m.is_outgoing, m.ts));
                                 let _ = tx.send(WorkerCmd::MarkThreadUnread {
                                     thread_id: tid,
                                     is_group,
                                     unread,
+                                    last,
                                 });
                             }
                         }

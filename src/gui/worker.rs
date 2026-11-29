@@ -584,6 +584,8 @@ pub enum WorkerCmd {
         thread_id: String,
         is_group: bool,
         unread: bool,
+        /// Newest message `(cliMsgId, is_outgoing, ts)` used as the unread anchor.
+        last: Option<(String, bool, i64)>,
     },
     MuteThread {
         thread_id: String,
@@ -2222,13 +2224,29 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             thread_id,
                             is_group,
                             unread,
+                            last,
                         } => {
                             let session_clone = session.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
-                                let _ =
-                                    crate::chat::set_unread_mark(&s, &thread_id, is_group, unread)
-                                        .await;
+                                let own_uid = s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default();
+                                let anchor = last.map(|(cli, outgoing, ts)| {
+                                    let from = if outgoing {
+                                        own_uid
+                                    } else if !is_group {
+                                        thread_id.clone()
+                                    } else {
+                                        String::new()
+                                    };
+                                    (cli, from, ts)
+                                });
+                                if let Err(err) = crate::chat::set_unread_mark(
+                                    &s, &thread_id, is_group, unread, anchor,
+                                )
+                                .await
+                                {
+                                    crate::logger::log_error("worker::mark_unread", &err.to_string());
+                                }
                             });
                         }
                         WorkerCmd::MuteThread {

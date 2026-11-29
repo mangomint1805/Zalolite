@@ -2059,6 +2059,7 @@ impl MessageStore {
                 let mut link_desc = None;
                 let mut link_thumb = None;
                 let mut link_src = None;
+                let mut rich_text: Option<crate::chat::ZaloRichText> = None;
                 let mut oa_card: Option<crate::chat::OaRichCard> = None;
                 let mut media_group: Option<crate::chat::MediaGroupLayout> = None;
                 let mut media_size: Option<[u32; 2]> = None;
@@ -2198,6 +2199,9 @@ impl MessageStore {
                         oa_card = val
                             .get("oa_card")
                             .and_then(|v| serde_json::from_value(v.clone()).ok());
+                        rich_text = val
+                            .get("rich_text")
+                            .and_then(|v| serde_json::from_value(v.clone()).ok());
                         media_group = val
                             .get("media_group")
                             .and_then(|v| serde_json::from_value(v.clone()).ok());
@@ -2286,6 +2290,7 @@ impl MessageStore {
                     oa_card,
                     media_group,
                     media_size,
+                    rich_text,
 
                     ..Default::default()
                 };
@@ -2459,6 +2464,9 @@ impl From<&ChatMessage> for StoredMessage {
         }
         if let Some(card) = &m.oa_card {
             meta.insert("oa_card".into(), serde_json::json!(card));
+        }
+        if let Some(rt) = &m.rich_text {
+            meta.insert("rich_text".into(), serde_json::json!(rt));
         }
         if let Some(group) = &m.media_group {
             meta.insert("media_group".into(), serde_json::json!(group));

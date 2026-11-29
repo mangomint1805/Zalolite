@@ -1708,6 +1708,46 @@ fn append_md_run_to_job(
     }
 }
 
+/// Draw an incoming Zalo rich-text message with its colours, sizes and list markers.
+fn render_zalo_rich_text(
+    ui: &mut egui::Ui,
+    rt: &crate::chat::ZaloRichText,
+    base_color: Color32,
+    pal: &ThemePalette,
+) {
+    const BASE_SIZE: f32 = 14.0;
+    let mut job = egui::text::LayoutJob::default();
+    for seg in crate::chat::zalo_rich_segments(rt) {
+        // Zalo's default body size is 15pt; keep sizes relative to ours.
+        let size = seg
+            .size
+            .map_or(BASE_SIZE, |s| (f32::from(s) * BASE_SIZE / 15.0).clamp(10.0, 30.0));
+        let color = match seg.color {
+            Some([r, g, b]) => Color32::from_rgb(r, g, b),
+            None if seg.bold && pal.is_dark => Color32::WHITE,
+            None => base_color,
+        };
+        let family = if seg.bold {
+            crate::gui::theme::font_family_semibold()
+        } else {
+            egui::FontFamily::Proportional
+        };
+        job.append(
+            &seg.text,
+            0.0,
+            egui::TextFormat {
+                font_id: FontId::new(size, family),
+                color,
+                italics: seg.italic,
+                underline: if seg.underline { Stroke::new(1.0_f32, color) } else { Stroke::NONE },
+                strikethrough: if seg.strike { Stroke::new(1.0_f32, color) } else { Stroke::NONE },
+                ..Default::default()
+            },
+        );
+    }
+    ui.add(egui::Label::new(job).wrap());
+}
+
 #[allow(dead_code)]
 fn render_markdown_inline_rich(
     ui: &mut egui::Ui,
@@ -2389,6 +2429,10 @@ pub(super) fn render_message_body(
         } else {
             &msg.text
         };
+        if let Some(rt) = msg.rich_text.as_ref().filter(|_| !msg.text.starts_with("[Đã thu hồi]")) {
+            render_zalo_rich_text(ui, rt, text_col, pal);
+            return None;
+        }
         let shown = crate::chat::text_emoticons_to_emoji(display_text);
         with_mention_names(msg, display_text, || {
             render_chat_markdown_block_opts(ui, &shown, text_col, pal, md.enabled, md.zalo_bold)

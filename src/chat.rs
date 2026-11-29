@@ -71,8 +71,137 @@ impl OaRichCard {
     }
 }
 
+/// Zalo rich-text payload (`{"action":"rtf","title":...,"params":"{\"styles\":[...]}"}`),
+/// kept so the bubble can draw colours, sizes and lists that Markdown cannot express.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ZaloRichText {
+    pub title: String,
+    pub params: String,
+}
+
+/// One styled run of a [`ZaloRichText`] after its `styles` ranges are resolved.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RichSegment {
+    pub text: String,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    /// `c_RRGGBB` colour.
+    pub color: Option<[u8; 3]>,
+    /// `f_N` font size in Zalo points.
+    pub size: Option<u8>,
+}
+
+/// Pull the rich-text payload out of a message `content` object, if it has any styles.
+pub fn zalo_rich_text_from_content(v: &Value) -> Option<ZaloRichText> {
+    let o = v.as_object()?;
+    if o.get("action").and_then(Value::as_str) != Some("rtf") {
+        return None;
+    }
+    let title = o.get("title").and_then(Value::as_str)?.to_string();
+    let params = o.get("params").and_then(Value::as_str)?.to_string();
+    let has_styles = serde_json::from_str::<Value>(&params)
+        .ok()
+        .and_then(|p| p.get("styles").and_then(Value::as_array).map(|a| !a.is_empty()))
+        .unwrap_or(false);
+    (has_styles && !title.trim().is_empty()).then_some(ZaloRichText { title, params })
+}
+
+/// Split a rich-text title into styled runs. List markers (`lst_1` bullet, `lst_2` numbered)
+/// become line prefixes; overlapping ranges combine their tags.
+pub fn zalo_rich_segments(rt: &ZaloRichText) -> Vec<RichSegment> {
+    let units: Vec<u16> = rt.title.encode_utf16().collect();
+    let n = units.len();
+    let mut tags_at: Vec<Vec<String>> = vec![Vec::new(); n];
+    if let Ok(p) = serde_json::from_str::<Value>(&rt.params) {
+        for st in p.get("styles").and_then(Value::as_array).into_iter().flatten() {
+            let (Some(start), Some(len), Some(tag)) = (
+                st.get("start").and_then(Value::as_u64),
+                st.get("len").and_then(Value::as_u64),
+                st.get("st").and_then(Value::as_str),
+            ) else {
+                continue;
+            };
+            let start = start as usize;
+            let end = start.saturating_add(len as usize).min(n);
+            for slot in tags_at.iter_mut().take(end).skip(start) {
+                slot.extend(tag.split(',').map(|t| t.trim().to_string()).filter(|t| !t.is_empty()));
+            }
+        }
+    }
+    let seg_for = |tags: &[String]| -> RichSegment {
+        let mut seg = RichSegment::default();
+        for t in tags {
+            match t.as_str() {
+                "b" => seg.bold = true,
+                "i" => seg.italic = true,
+                "u" => seg.underline = true,
+                "s" => seg.strike = true,
+                _ => {
+                    if let Some(hex) = t.strip_prefix("c_") {
+                        if hex.len() == 6 {
+                            if let Ok(rgb) = u32::from_str_radix(hex, 16) {
+                                seg.color = Some([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]);
+                            }
+                        }
+                    } else if let Some(sz) = t.strip_prefix("f_") {
+                        seg.size = sz.parse::<u8>().ok().filter(|v| (8..=40).contains(v));
+                    }
+                }
+            }
+        }
+        seg
+    };
+    let mut out: Vec<RichSegment> = Vec::new();
+    let push = |text: String, tags: &[String], out: &mut Vec<RichSegment>| {
+        if text.is_empty() {
+            return;
+        }
+        let mut seg = seg_for(tags);
+        if let Some(last) = out.last_mut() {
+            let mut probe = seg.clone();
+            probe.text = last.text.clone();
+            if probe == *last {
+                last.text.push_str(&text);
+                return;
+            }
+        }
+        seg.text = text;
+        out.push(seg);
+    };
+    let mut line_start = true;
+    let mut number = 0u32;
+    let mut i = 0;
+    while i < n {
+        if line_start {
+            let tags = &tags_at[i];
+            if tags.iter().any(|t| t == "lst_1") {
+                push("• ".to_string(), &[], &mut out);
+            } else if tags.iter().any(|t| t == "lst_2") {
+                number += 1;
+                push(format!("{number}. "), &[], &mut out);
+            } else {
+                number = 0;
+            }
+        }
+        let mut j = i + 1;
+        while j < n && tags_at[j] == tags_at[i] && units[j - 1] != u16::from(b'\n') {
+            j += 1;
+        }
+        let chunk = String::from_utf16_lossy(&units[i..j]);
+        line_start = chunk.ends_with('\n');
+        push(chunk, &tags_at[i], &mut out);
+        i = j;
+    }
+    out
+}
+
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ChatMessage {
+    /// Rich-text styles of an incoming `rtf` message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_text: Option<ZaloRichText>,
     #[serde(default)]
     pub kind: crate::message_model::MessageKind,
     #[serde(default)]
@@ -9074,6 +9203,7 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
             None
         },
         history_source,
+        rich_text: raw_content_val.and_then(zalo_rich_text_from_content),
 
         ..Default::default()
     })
@@ -10482,11 +10612,16 @@ pub async fn update_pinned_conversation(
 }
 
 /// Mark a conversation as unread or read (`addMarkAsUnread` / `removeMarkAsUnread` @ `compact-app-pc.js:14299958`, cmd `12013` / `12014`).
+///
+/// `anchor` is the newest message `(cliMsgId, fromUid, ts)`: Zalo PC sends one
+/// `{id, cliMsgId, fromUid, ts}` object per conversation when adding a mark, and the
+/// server returns the same shape from `getUnreadMark`.
 pub async fn set_unread_mark(
     s: &Session,
     thread_id: &str,
     is_group: bool,
     unread: bool,
+    anchor: Option<(String, String, i64)>,
 ) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
@@ -10496,12 +10631,15 @@ pub async fn set_unread_mark(
         .trim_start_matches('g')
         .trim_start_matches('G')
         .trim();
-    let (convs_group, convs_user) = if is_group {
-        (vec![clean], Vec::<&str>::new())
-    } else {
-        (Vec::<&str>::new(), vec![clean])
-    };
+    let now_ms = crate::login::unix_now() as i64 * 1000;
     let (path, inner) = if unread {
+        let (cli, from, ts) = anchor.unwrap_or_else(|| (String::new(), String::new(), now_ms));
+        let entry = json!({ "id": clean, "cliMsgId": cli, "fromUid": from, "ts": ts });
+        let (convs_group, convs_user) = if is_group {
+            (vec![entry], Vec::new())
+        } else {
+            (Vec::new(), vec![entry])
+        };
         (
             "/api/conv/addUnreadMark",
             json!({
@@ -10511,13 +10649,19 @@ pub async fn set_unread_mark(
             }),
         )
     } else {
+        let data = json!({ "id": clean, "ts": now_ms });
+        let (convs_group, convs_user, group_data, user_data) = if is_group {
+            (vec![clean], Vec::<&str>::new(), vec![data], Vec::new())
+        } else {
+            (Vec::<&str>::new(), vec![clean], Vec::new(), vec![data])
+        };
         (
             "/api/conv/removeUnreadMark",
             json!({
                 "convsGroup": convs_group,
                 "convsUser": convs_user,
-                "convsGroupData": [],
-                "convsUserData": []
+                "convsGroupData": group_data,
+                "convsUserData": user_data
             }),
         )
     };
