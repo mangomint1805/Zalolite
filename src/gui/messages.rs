@@ -4900,11 +4900,10 @@ pub(super) fn render_chat_bubble(
         None
     };
     let has_photo_caption = photo_caption.is_some();
-    let is_frameless_photo = is_photo_card
-        && !has_photo_caption
-        && !is_anti_recalled_msg
-        && quote_view.is_none()
-        && (msg.is_outgoing || !is_group);
+    // Zalo draws photos and albums bare on both sides; in groups the sender name simply sits
+    // above the picture.
+    let is_frameless_photo =
+        is_photo_card && !has_photo_caption && !is_anti_recalled_msg && quote_view.is_none();
 
     let sender_is_name = !msg.sender.is_empty()
         && msg.sender != "0"
@@ -6491,6 +6490,8 @@ pub(super) fn resolve_quote_view(
         (Some(u), vid)
     } else if let Some(target) = album_target {
         (photo_primary_url(target).map(str::to_string), false)
+    } else if let Some(url) = msg.reply_to_id.as_deref().and_then(quote_photo_for) {
+        (Some(url), false)
     } else {
         (None, false)
     };
@@ -6500,6 +6501,43 @@ pub(super) fn resolve_quote_view(
         thumb_url,
         is_video,
     })
+}
+
+thread_local! {
+    /// Photo URL by message reference (`id` and `cliMsgId`) for the open thread, so a reply to
+    /// any loaded photo can show its thumbnail, not only replies inside the same album.
+    static QUOTE_PHOTO_LOOKUP: std::cell::RefCell<(String, HashMap<String, String>)> =
+        std::cell::RefCell::new((String::new(), HashMap::new()));
+}
+
+/// Refresh [`QUOTE_PHOTO_LOOKUP`] for the thread being drawn; rebuilt only when it changes.
+pub(super) fn set_quote_photo_lookup(thread_id: &str, messages: &[ChatMessage]) {
+    let key = format!(
+        "{thread_id}|{}|{}",
+        messages.len(),
+        messages.last().map(|m| m.id.as_str()).unwrap_or_default()
+    );
+    QUOTE_PHOTO_LOOKUP.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        if slot.0 == key {
+            return;
+        }
+        let mut map = HashMap::new();
+        for m in messages.iter().filter(|m| is_zalo_photo_message(m)) {
+            if let Some(url) = photo_primary_url(m) {
+                for r in [m.id.as_str(), m.client_message_id.as_str()] {
+                    if !r.is_empty() {
+                        map.insert(r.to_string(), url.to_string());
+                    }
+                }
+            }
+        }
+        *slot = (key, map);
+    });
+}
+
+fn quote_photo_for(reference: &str) -> Option<String> {
+    QUOTE_PHOTO_LOOKUP.with(|cell| cell.borrow().1.get(reference).cloned())
 }
 
 /// Quoted-message block shown at the top of a reply bubble.
@@ -6522,7 +6560,8 @@ pub(super) fn render_quote_block_with_media(
     } else {
         (pal.bubble_in_text, pal.bubble_in_meta)
     };
-    let bar_col = Color32::from_rgb(102, 166, 255);
+    // Theme accent instead of a fixed blue, so the quote matches the bubble it sits in.
+    let bar_col = if outgoing { pal.primary_hover } else { pal.primary };
     let bg_col = if outgoing && pal.is_dark {
         Color32::from_rgba_unmultiplied(0, 0, 0, 42)
     } else if outgoing {
@@ -6554,7 +6593,7 @@ pub(super) fn render_quote_block_with_media(
         }
     }
 
-    let thumb_reserved = if thumb_tex.is_some() { 42.0_f32 } else { 0.0_f32 };
+    let thumb_reserved = if thumb_tex.is_some() { 48.0_f32 } else { 0.0_f32 };
     let inner_col_w = (max_w - 28.0 - thumb_reserved).max(60.0);
     let frame = egui::Frame::none()
         .fill(bg_col)
@@ -6562,12 +6601,13 @@ pub(super) fn render_quote_block_with_media(
         .inner_margin(Margin::symmetric(8.0, 5.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(3.0, 28.0), Sense::hover());
+                let bar_h = if thumb_tex.is_some() { 40.0 } else { 30.0 };
+                let (bar_rect, _) = ui.allocate_exact_size(Vec2::new(3.0, bar_h), Sense::hover());
                 ui.painter()
                     .rect_filled(bar_rect, Rounding::same(1.5), bar_col);
                 if let Some(ref tex) = thumb_tex {
                     let thumb_img = egui::Image::new(tex)
-                        .fit_to_exact_size(Vec2::splat(34.0))
+                        .fit_to_exact_size(Vec2::splat(40.0))
                         .maintain_aspect_ratio(false)
                         .rounding(Rounding::same(4.0))
                         .sense(Sense::hover());
@@ -6600,7 +6640,16 @@ pub(super) fn render_quote_block_with_media(
                     ui.label(RichText::new(who).color(bar_col).size(11.5).strong());
                     ui.add(
                         egui::Label::new(
-                            RichText::new(truncate_chars(&qv.text, 84))
+                            RichText::new(truncate_chars(
+                                // Zalo shows "Hình ảnh", not the bracketed placeholder.
+                                match qv.text.trim() {
+                                    "[Hình ảnh]" => "Hình ảnh",
+                                    "[Video]" => "Video",
+                                    "[Sticker]" => "Sticker",
+                                    other => other,
+                                },
+                                84,
+                            ))
                                 .color(meta_col)
                                 .size(12.0),
                         )

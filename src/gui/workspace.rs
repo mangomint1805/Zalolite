@@ -3237,7 +3237,71 @@ impl ZaloGuiApp {
                             .id_salt("info_drawer_scroll")
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
+                                // The scrollbar takes part of the panel; size sections to what is
+                                // left so their right edge (chevrons, counts) is not clipped.
+                                let drawer_w = (ui.available_width() + 4.0).min(drawer_w);
                                 ui.set_max_width(drawer_w - 4.0);
+                                // "Kho lưu trữ": "Xem tất cả" opens one tab (Ảnh/Video, File, Link) full-height,
+                                // as Zalo PC does, instead of growing the section in place.
+                                let archive_id = Id::new(("drw_archive_tab", d_id.as_str()));
+                                let mut archive_tab: u8 =
+                                    ui.ctx().data(|d| d.get_temp(archive_id)).unwrap_or(0);
+                                if archive_tab != 0 {
+                                    egui::Frame::none()
+                                        .inner_margin(Margin::symmetric(12.0, 8.0))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                if ui
+                                                    .add(
+                                                        egui::Button::new(
+                                                            RichText::new(format!("{}  Kho lưu trữ", lucide::CHEVRON_LEFT))
+                                                                .size(13.5)
+                                                                .strong()
+                                                                .color(pal.text_primary),
+                                                        )
+                                                        .frame(false),
+                                                    )
+                                                    .on_hover_cursor(CursorIcon::PointingHand)
+                                                    .clicked()
+                                                {
+                                                    archive_tab = 0;
+                                                }
+                                            });
+                                            ui.add_space(6.0);
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 4.0;
+                                                let tab_w = ((ui.available_width() - 8.0) / 3.0).max(60.0);
+                                                for (k, label) in [(1u8, "Ảnh/Video"), (2, "File"), (3, "Link")] {
+                                                    let active = archive_tab == k;
+                                                    let (r, resp) = ui.allocate_exact_size(Vec2::new(tab_w, 30.0), Sense::click());
+                                                    ui.painter().rect_filled(
+                                                        r,
+                                                        Rounding::same(7.0),
+                                                        if active { pal.bg_selected } else if resp.hovered() { pal.bg_hover } else { Color32::TRANSPARENT },
+                                                    );
+                                                    ui.painter().text(
+                                                        r.center(),
+                                                        egui::Align2::CENTER_CENTER,
+                                                        label,
+                                                        FontId::new(12.5, if active { super::theme::font_family_semibold() } else { egui::FontFamily::Proportional }),
+                                                        if active { pal.primary_hover } else { pal.text_secondary },
+                                                    );
+                                                    if active {
+                                                        let line = Rect::from_min_size(
+                                                            Pos2::new(r.left() + 10.0, r.bottom() - 2.0),
+                                                            Vec2::new(r.width() - 20.0, 2.0),
+                                                        );
+                                                        ui.painter().rect_filled(line, Rounding::same(1.0), pal.primary);
+                                                    }
+                                                    if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                                        archive_tab = k;
+                                                    }
+                                                }
+                                            });
+                                        });
+                                    ui.ctx().data_mut(|d| d.insert_temp(archive_id, archive_tab));
+                                }
+                                if archive_tab == 0 {
                                 ui.vertical_centered(|ui| {
                                     ui.add_space(16.0);
                                     let (av_rect, _) = ui
@@ -3665,15 +3729,18 @@ impl ZaloGuiApp {
                                     // Compact utility pills (Đồng bộ · Tin đánh dấu · Đã lưu)
                                     let pill_gap = 6.0_f32;
                                     let pill_pad = 14.0_f32;
+                                    // Exact widths (`add_sized`) so a long label cannot push the row
+                                    // past the drawer's edge.
                                     let pill_w =
-                                        ((drawer_w - pill_pad * 2.0 - pill_gap * 2.0) / 3.0).max(66.0);
+                                        ((drawer_w - pill_pad * 2.0 - pill_gap * 2.0 - 6.0) / 3.0).max(60.0);
                                     egui::Frame::none()
                                         .inner_margin(Margin::symmetric(pill_pad, 0.0))
                                         .show(ui, |ui| {
                                             ui.horizontal(|ui| {
                                                 ui.spacing_mut().item_spacing.x = pill_gap;
                                                 if ui
-                                                    .add(
+                                                    .add_sized(
+                                                        Vec2::new(pill_w, 25.0),
                                                         egui::Button::new(
                                                             RichText::new(format!("{} Đồng bộ", lucide::REFRESH))
                                                                 .size(10.8)
@@ -3700,7 +3767,8 @@ impl ZaloGuiApp {
 
                                                 let star_active = self.filter_starred_only;
                                                 if ui
-                                                    .add(
+                                                    .add_sized(
+                                                        Vec2::new(pill_w, 25.0),
                                                         egui::Button::new(
                                                             RichText::new(if star_active {
                                                                 "Hiện tất cả"
@@ -3730,7 +3798,8 @@ impl ZaloGuiApp {
                                                 }
 
                                                 if ui
-                                                    .add(
+                                                    .add_sized(
+                                                        Vec2::new(pill_w, 25.0),
                                                         egui::Button::new(
                                                             RichText::new(format!("{} Đã lưu", lucide::STAR))
                                                                 .size(10.8)
@@ -4765,11 +4834,12 @@ impl ZaloGuiApp {
                                 }
                             }
 
+                                }
                         // ── SECTION 3: Ảnh/Video (4-column grid + "Xem tất cả" like native Zalo) ──
-                        {
+                        if archive_tab == 0 || archive_tab == 1 {
                             let sec_media_id = Id::new(("drw_sec_media", d_id.as_str()));
-                            let mut sec_media_open: bool =
-                                ui.ctx().data(|d| d.get_temp(sec_media_id)).unwrap_or(true);
+                            let mut sec_media_open: bool = archive_tab == 1
+                                || ui.ctx().data(|d| d.get_temp(sec_media_id)).unwrap_or(true);
                             let all_media_id = Id::new(("drw_all_media", d_id.as_str()));
                             let mut show_all_media: bool =
                                 ui.ctx().data(|d| d.get_temp(all_media_id)).unwrap_or(false);
@@ -4816,7 +4886,7 @@ impl ZaloGuiApp {
                                                     .color(pal.text_muted),
                                             );
                                         } else {
-                                            let limit = if show_all_media { 40 } else { 8 };
+                                            let limit = if archive_tab == 1 { 400 } else if show_all_media { 40 } else { 8 };
                                             let gap = 6.0_f32;
                                             let cell_sz =
                                                 ((drawer_w - 32.0 - gap * 3.0) / 4.0).floor().max(48.0);
@@ -4919,15 +4989,13 @@ impl ZaloGuiApp {
                                             .stroke(Stroke::new(1.0_f32, pal.border))
                                             .rounding(Rounding::same(6.0))
                                             .min_size(Vec2::new(drawer_w - 32.0, 30.0));
-                                            if ui
+                                            if archive_tab == 0
+                                                && ui
                                                 .add(view_all_btn)
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .clicked()
                                             {
-                                                show_all_media = !show_all_media;
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(all_media_id, show_all_media)
-                                                });
+                                                ui.ctx().data_mut(|d| d.insert_temp(archive_id, 1u8));
                                             }
                                         }
                                     }
@@ -4939,10 +5007,10 @@ impl ZaloGuiApp {
                         }
 
                         // ── SECTION 4: File (Colored file badges + "Xem tất cả" like native Zalo) ──
-                        {
+                        if archive_tab == 0 || archive_tab == 2 {
                             let sec_file_id = Id::new(("drw_sec_file", d_id.as_str()));
-                            let mut sec_file_open: bool =
-                                ui.ctx().data(|d| d.get_temp(sec_file_id)).unwrap_or(true);
+                            let mut sec_file_open: bool = archive_tab == 2
+                                || ui.ctx().data(|d| d.get_temp(sec_file_id)).unwrap_or(true);
                             let all_file_id = Id::new(("drw_all_file", d_id.as_str()));
                             let mut show_all_files: bool =
                                 ui.ctx().data(|d| d.get_temp(all_file_id)).unwrap_or(false);
@@ -4989,7 +5057,7 @@ impl ZaloGuiApp {
                                                     .color(pal.text_muted),
                                             );
                                         } else {
-                                            let limit = if show_all_files { 30 } else { 3 };
+                                            let limit = if archive_tab == 2 { 400 } else if show_all_files { 30 } else { 3 };
                                             for (_fmid, fname, furl, badge, bcol, sub_lbl, ftime) in
                                                 shared_files.iter().take(limit)
                                             {
@@ -5111,15 +5179,13 @@ impl ZaloGuiApp {
                                             .stroke(Stroke::new(1.0_f32, pal.border))
                                             .rounding(Rounding::same(6.0))
                                             .min_size(Vec2::new(drawer_w - 32.0, 30.0));
-                                            if ui
+                                            if archive_tab == 0
+                                                && ui
                                                 .add(view_all_btn)
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .clicked()
                                             {
-                                                show_all_files = !show_all_files;
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(all_file_id, show_all_files)
-                                                });
+                                                ui.ctx().data_mut(|d| d.insert_temp(archive_id, 2u8));
                                             }
                                         }
                                     }
@@ -5131,10 +5197,10 @@ impl ZaloGuiApp {
                         }
 
                         // ── SECTION 5: Link (Title + blue domain + "Xem tất cả" like native Zalo) ──
-                        {
+                        if archive_tab == 0 || archive_tab == 3 {
                             let sec_link_id = Id::new(("drw_sec_link", d_id.as_str()));
-                            let mut sec_link_open: bool =
-                                ui.ctx().data(|d| d.get_temp(sec_link_id)).unwrap_or(true);
+                            let mut sec_link_open: bool = archive_tab == 3
+                                || ui.ctx().data(|d| d.get_temp(sec_link_id)).unwrap_or(true);
                             let all_link_id = Id::new(("drw_all_link", d_id.as_str()));
                             let mut show_all_links: bool =
                                 ui.ctx().data(|d| d.get_temp(all_link_id)).unwrap_or(false);
@@ -5181,7 +5247,7 @@ impl ZaloGuiApp {
                                                     .color(pal.text_muted),
                                             );
                                         } else {
-                                            let limit = if show_all_links { 30 } else { 3 };
+                                            let limit = if archive_tab == 3 { 400 } else if show_all_links { 30 } else { 3 };
                                             for (ltitle, lurl, ldomain, ltime) in
                                                 shared_links.iter().take(limit)
                                             {
@@ -5279,15 +5345,13 @@ impl ZaloGuiApp {
                                             .stroke(Stroke::new(1.0_f32, pal.border))
                                             .rounding(Rounding::same(6.0))
                                             .min_size(Vec2::new(drawer_w - 32.0, 30.0));
-                                            if ui
+                                            if archive_tab == 0
+                                                && ui
                                                 .add(view_all_btn)
                                                 .on_hover_cursor(CursorIcon::PointingHand)
                                                 .clicked()
                                             {
-                                                show_all_links = !show_all_links;
-                                                ui.ctx().data_mut(|d| {
-                                                    d.insert_temp(all_link_id, show_all_links)
-                                                });
+                                                ui.ctx().data_mut(|d| d.insert_temp(archive_id, 3u8));
                                             }
                                         }
                                     }
@@ -5298,6 +5362,7 @@ impl ZaloGuiApp {
                             ui.painter().rect_filled(sep_l, Rounding::ZERO, pal.bg_app);
                         }
 
+                        if archive_tab == 0 {
                         // ── SECTION 6: Thiết lập bảo mật (Tin nhắn tự xóa + Ẩn trò chuyện) ──
                         {
                             let sec_sec_id = Id::new(("drw_sec_security", d_id.as_str()));
@@ -5690,6 +5755,7 @@ impl ZaloGuiApp {
                                 });
                             });
                         ui.add_space(18.0);
+                        }
                             });
                 };
                 if is_compact_w {
@@ -7370,6 +7436,7 @@ impl ZaloGuiApp {
                                                 .map(|&i| &thread.messages[i])
                                                 .collect();
                                             let album_runs = album_run_lengths(&visible_msgs);
+                                            super::messages::set_quote_photo_lookup(&thread.id, &thread.messages);
                                             // Each poll's card sits under its newest visible event
                                             // (Zalo Web `getLastMessagePoll`); index -> (poll id, question, ts).
                                             let mut poll_card_at: HashMap<usize, (String, String, i64)> =
