@@ -93,6 +93,23 @@ pub struct RichSegment {
     pub size: Option<u8>,
 }
 
+/// `params.fileSize` of a file message `content` object (number or numeric string).
+pub fn file_size_from_content(v: &Value) -> Option<u64> {
+    let params = v.get("params")?;
+    let parsed;
+    let params = match params.as_str() {
+        Some(t) => {
+            parsed = serde_json::from_str::<Value>(t).ok()?;
+            &parsed
+        }
+        None => params,
+    };
+    let size = params.get("fileSize")?;
+    size.as_u64()
+        .or_else(|| size.as_str().and_then(|s| s.trim().parse().ok()))
+        .filter(|n| *n > 0)
+}
+
 /// Pull the rich-text payload out of a message `content` object, if it has any styles.
 pub fn zalo_rich_text_from_content(v: &Value) -> Option<ZaloRichText> {
     let o = v.as_object()?;
@@ -202,6 +219,9 @@ pub struct ChatMessage {
     /// Rich-text styles of an incoming `rtf` message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rich_text: Option<ZaloRichText>,
+    /// Attachment size in bytes (`params.fileSize` of file messages).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file_size: Option<u64>,
     #[serde(default)]
     pub kind: crate::message_model::MessageKind,
     #[serde(default)]
@@ -9204,6 +9224,7 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         },
         history_source,
         rich_text: raw_content_val.and_then(zalo_rich_text_from_content),
+        file_size: raw_content_val.and_then(file_size_from_content),
 
         ..Default::default()
     })

@@ -3926,6 +3926,44 @@ fn render_voice_card(
     action
 }
 
+/// Downloaded attachments by source URL, so a file card can offer "Mở thư mục" like Zalo PC.
+/// Kept in `local_files.json` next to `app_settings.json` (the data folder).
+static LOCAL_FILES: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+    std::sync::OnceLock::new();
+const LOCAL_FILES_PATH: &str = "local_files.json";
+
+fn local_files() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    LOCAL_FILES.get_or_init(|| {
+        let map = std::fs::read_to_string(LOCAL_FILES_PATH)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_default();
+        std::sync::Mutex::new(map)
+    })
+}
+
+/// Remember where an attachment was saved.
+pub(super) fn remember_local_file(url: &str, path: &str) {
+    if url.is_empty() || path.is_empty() {
+        return;
+    }
+    let mut map = local_files().lock().unwrap_or_else(|e| e.into_inner());
+    map.insert(url.to_string(), path.to_string());
+    if let Ok(text) = serde_json::to_string(&*map) {
+        let _ = std::fs::write(LOCAL_FILES_PATH, text);
+    }
+}
+
+/// Saved path of an attachment if it is still on disk.
+pub(super) fn local_file_for(url: &str) -> Option<String> {
+    let path = local_files()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(url)
+        .cloned()?;
+    std::path::Path::new(&path).is_file().then_some(path)
+}
+
 /// File/doc bubble: per-type icon + name + meta line + "Mở"/"Lưu về máy" buttons.
 /// PDF first-page render was evaluated and deliberately skipped: no pdf-render dep exists
 /// in the tree and adding a heavy renderer for a thumbnail is not worth it, so PDF/office
@@ -3982,24 +4020,51 @@ fn render_doc_card(
     // 1. Header: 40x40 Icon Badge on left + File Name & Metadata on right
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
-        let (badge_rect, _) = ui.allocate_exact_size(Vec2::new(40.0, 40.0), Sense::hover());
-        let badge_bg = if pal.is_dark {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 14)
-        } else {
-            pal.bg_elevated
-        };
-        ui.painter().rect_filled(badge_rect, Rounding::same(8.0), badge_bg);
-        ui.painter().rect_stroke(badge_rect, Rounding::same(8.0), Stroke::new(1.0_f32, pal.border));
-
+        // Zalo PC style: a solid, type-coloured page with a folded corner and the extension.
+        let (badge_rect, _) = ui.allocate_exact_size(Vec2::new(38.0, 46.0), Sense::hover());
         let icon_col = match kind {
-            AttachmentKind::Pdf => Color32::from_rgb(235, 87, 87),
-            AttachmentKind::Word => Color32::from_rgb(45, 120, 240),
-            AttachmentKind::Excel => Color32::from_rgb(39, 174, 96),
-            AttachmentKind::PowerPoint => Color32::from_rgb(242, 153, 74),
-            AttachmentKind::Archive => Color32::from_rgb(242, 201, 76),
+            AttachmentKind::Pdf => Color32::from_rgb(229, 72, 77),
+            AttachmentKind::Word => Color32::from_rgb(43, 110, 230),
+            AttachmentKind::Excel => Color32::from_rgb(30, 160, 90),
+            AttachmentKind::PowerPoint => Color32::from_rgb(232, 120, 50),
+            AttachmentKind::Archive => Color32::from_rgb(214, 160, 30),
             _ => pal.primary,
         };
-        draw_lucide_icon(ui.painter(), badge_rect.center(), icon, 20.0, icon_col);
+        let fold = 11.0;
+        let r = badge_rect;
+        let body = vec![
+            r.left_top(),
+            Pos2::new(r.right() - fold, r.top()),
+            Pos2::new(r.right(), r.top() + fold),
+            r.right_bottom(),
+            r.left_bottom(),
+        ];
+        ui.painter().add(egui::Shape::convex_polygon(body, icon_col, Stroke::NONE));
+        ui.painter().add(egui::Shape::convex_polygon(
+            vec![
+                Pos2::new(r.right() - fold, r.top()),
+                Pos2::new(r.right(), r.top() + fold),
+                Pos2::new(r.right() - fold, r.top() + fold),
+            ],
+            Color32::from_rgba_unmultiplied(255, 255, 255, 90),
+            Stroke::NONE,
+        ));
+        let ext_badge: String = file_name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_ascii_uppercase())
+            .filter(|e| !e.is_empty() && e.len() <= 5)
+            .unwrap_or_default();
+        if ext_badge.is_empty() {
+            draw_lucide_icon(ui.painter(), r.center() + Vec2::new(0.0, 3.0), icon, 18.0, Color32::WHITE);
+        } else {
+            ui.painter().text(
+                Pos2::new(r.center().x, r.bottom() - 13.0),
+                egui::Align2::CENTER_CENTER,
+                ext_badge,
+                FontId::new(if r.width() < 40.0 { 10.5 } else { 11.0 }, crate::gui::theme::font_family_semibold()),
+                Color32::WHITE,
+            );
+        }
 
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing = Vec2::new(0.0, 2.0);
@@ -4024,11 +4089,14 @@ fn render_doc_card(
             } else {
                 String::new()
             };
-            let meta = if ext.is_empty() {
-                kind_label.to_string()
-            } else {
-                format!("{kind_label} · {ext}")
+            let mut meta = match msg.file_size {
+                Some(size) => crate::chat::format_file_size(size),
+                None if ext.is_empty() => kind_label.to_string(),
+                None => format!("{kind_label} · {ext}"),
             };
+            if msg.link_url.as_deref().and_then(local_file_for).is_some() {
+                meta.push_str("  ·  ✓ Đã có trên máy");
+            }
             ui.label(
                 RichText::new(meta)
                     .size(11.5)
@@ -4076,6 +4144,25 @@ fn render_doc_card(
                 });
             }
         }
+        if let Some(path) = msg.link_url.as_deref().and_then(local_file_for) {
+            let folder_resp = ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(format!("{}  Mở thư mục", lucide::FOLDER_OPEN))
+                            .size(12.0)
+                            .color(text_col),
+                    )
+                    .fill(secondary_btn_fill)
+                    .stroke(secondary_btn_stroke)
+                    .rounding(Rounding::same(6.0))
+                    .min_size(Vec2::new(104.0, 28.0)),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text(path.clone());
+            if folder_resp.clicked() {
+                action = Some(BubbleAction::RevealFile { path });
+            }
+        } else {
         let save_resp = ui
             .add(
                 egui::Button::new(
@@ -4096,6 +4183,29 @@ fn render_doc_card(
                     url: url.to_string(),
                     file_name: file_name.to_string(),
                 });
+            }
+        }
+        }
+        // "Xem trước" sits in the same row (Zalo PC keeps a file card to one line of actions).
+        if preview.is_none() && !preview_loading && preview_error.is_none() && previewable_ext(file_name) {
+            let prev_resp = ui
+                .add(
+                    egui::Button::new(RichText::new("Xem trước").size(12.0).color(text_col))
+                        .fill(secondary_btn_fill)
+                        .stroke(secondary_btn_stroke)
+                        .rounding(Rounding::same(6.0))
+                        .min_size(Vec2::new(80.0, 28.0)),
+                )
+                .on_hover_cursor(CursorIcon::PointingHand)
+                .on_hover_text("Đọc nội dung ngay trong app");
+            if prev_resp.clicked() {
+                if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
+                    action = Some(BubbleAction::FetchDocPreview {
+                        url: url.to_string(),
+                        file_name: file_name.to_string(),
+                        msg_id: msg.id.clone(),
+                    });
+                }
             }
         }
     });
@@ -4152,31 +4262,6 @@ fn render_doc_card(
                 .size(12.0)
                 .color(pal.danger_text),
         );
-    } else if previewable_ext(file_name) {
-        ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            let prev_resp = ui
-                .add(
-                    egui::Button::new(
-                        RichText::new("Xem trước").size(12.5).color(text_col),
-                    )
-                    .fill(secondary_btn_fill)
-                    .stroke(secondary_btn_stroke)
-                    .rounding(Rounding::same(6.0))
-                    .min_size(Vec2::new(92.0, 26.0)),
-                )
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text("Đọc nội dung ngay trong app");
-            if prev_resp.clicked() {
-                if let Some(url) = msg.link_url.as_deref().filter(|u| !u.is_empty()) {
-                    action = Some(BubbleAction::FetchDocPreview {
-                        url: url.to_string(),
-                        file_name: file_name.to_string(),
-                        msg_id: msg.id.clone(),
-                    });
-                }
-            }
-        });
     }
     ui.add_space(4.0);
     action
@@ -5504,6 +5589,10 @@ pub(super) enum BubbleAction {
         sender: String,
         time: String,
         thumb_key: Option<String>,
+    },
+    /// Show a saved file in Explorer / Finder.
+    RevealFile {
+        path: String,
     },
     /// Download a file under its real name, then open it with the default app.
     OpenFile {

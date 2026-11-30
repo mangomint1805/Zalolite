@@ -982,8 +982,8 @@ pub enum GuiEvent {
         error: Option<String>,
     },
     ProxyUpdated(Result<Option<String>, String>),
-    /// `(file name, saved path)`; the flag asks to open it once saved.
-    FileDownloaded(Result<(String, String), String>, bool),
+    /// `(file name, saved path)`; the flag asks to open it once saved; then the source URL.
+    FileDownloaded(Result<(String, String), String>, bool, String),
     /// Answer to `WorkerCmd::SaveMedia`; `result` is `(file_name, full_path)`.
     MediaSaved {
         url: String,
@@ -5826,7 +5826,11 @@ impl ZaloGuiApp {
                         self.show_toast(msg);
                     }
                 },
-                GuiEvent::FileDownloaded(res, open_after) => match res {
+                GuiEvent::FileDownloaded(res, open_after, url) => {
+                    if let Ok((_, path)) = &res {
+                        messages::remember_local_file(&url, path);
+                    }
+                    match res {
                     Ok((fname, path)) if open_after => match messages::open_external_url(&path) {
                         Ok(()) => self.show_toast(format!("Đã mở \"{fname}\"")),
                         Err(e) => self.show_toast_with_reveal(
@@ -5847,7 +5851,8 @@ impl ZaloGuiApp {
                         self.status_msg = msg.clone();
                         self.show_toast(msg);
                     }
-                },
+                    }
+                }
                 GuiEvent::MediaSaved { url, result } => {
                     self.saving_media.remove(&url);
                     // No file-manager pop-up here: Downloads is usually large and slow to open,

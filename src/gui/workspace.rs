@@ -7983,6 +7983,17 @@ impl ZaloGuiApp {
                                         });
                                     }
                                 }
+                                BubbleAction::RevealFile { path } => {
+                                    super::reveal_in_file_manager(&path);
+                                }
+                                BubbleAction::OpenFile { url, file_name }
+                                    if super::messages::local_file_for(&url).is_some() =>
+                                {
+                                    let path = super::messages::local_file_for(&url).unwrap_or_default();
+                                    if let Err(e) = super::messages::open_external_url(&path) {
+                                        self.show_toast(format!("⚠️ Không mở được \"{file_name}\": {e}"));
+                                    }
+                                }
                                 BubbleAction::OpenFile { url, file_name } => {
                                     self.show_toast(format!("⏳ Đang mở \"{file_name}\"…"));
                                     if let Some(tx) = WORKER_TX.get() {
