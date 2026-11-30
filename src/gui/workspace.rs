@@ -7437,6 +7437,7 @@ impl ZaloGuiApp {
                                                 .collect();
                                             let album_runs = album_run_lengths(&visible_msgs);
                                             super::messages::set_quote_photo_lookup(&thread.id, &thread.messages);
+                                            super::messages::set_my_uin(&self.user_uin);
                                             // Each poll's card sits under its newest visible event
                                             // (Zalo Web `getLastMessagePoll`); index -> (poll id, question, ts).
                                             let mut poll_card_at: HashMap<usize, (String, String, i64)> =

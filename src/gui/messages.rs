@@ -5334,7 +5334,13 @@ pub(super) fn render_chat_bubble(
                 } else {
                     None
                 };
+                let overlay_action = if vanished {
+                    None
+                } else {
+                    render_reaction_overlay(ui, fr.response.rect, msg, pal, emoji_textures)
+                };
                 reaction_action
+                    .or(overlay_action)
                     .or(quote_action)
                     .or(card_action)
                     .or(hover_action)
@@ -5526,7 +5532,13 @@ pub(super) fn render_chat_bubble(
                 } else {
                     None
                 };
+                let overlay_action = if vanished {
+                    None
+                } else {
+                    render_reaction_overlay(ui, fr.response.rect, msg, pal, emoji_textures)
+                };
                 reaction_action
+                    .or(overlay_action)
                     .or(quote_action)
                     .or(card_action)
                     .or(hover_action)
@@ -6700,7 +6712,7 @@ pub(super) fn render_hover_reaction_bar(
         return None;
     }
 
-    let bar_w = 119.0_f32;
+    let bar_w = 92.0_f32;
     let bar_h = 28.0_f32;
 
     let clip_right = ui.clip_rect().right();
@@ -6740,10 +6752,26 @@ pub(super) fn render_hover_reaction_bar(
     };
 
     let bar_rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(bar_w, bar_h));
-    // The unified hover zone covers both the message bubble and the floating bar + 10px buffer
-    let hover_zone = bubble_rect.union(bar_rect).expand2(Vec2::new(10.0, 10.0));
-
     let msg_key = format!("{}_{}", msg.id, msg.ts);
+
+    // Zalo PC: a small round "Thích" button sits on the bubble's bottom-right corner; hovering
+    // it opens the six reactions above it.
+    let react_btn = Rect::from_center_size(
+        Pos2::new(bubble_rect.right() - 13.0, bubble_rect.bottom() - 1.0),
+        Vec2::splat(REACT_BTN_SIZE),
+    );
+    let picker_id = Id::new("reaction_picker_open");
+    let picker_open_for: Option<String> = ui.ctx().data(|d| d.get_temp(picker_id));
+    let picker_rect = reaction_picker_rect(ui.clip_rect(), bubble_rect, react_btn);
+    let picker_open = picker_open_for.as_deref() == Some(msg_key.as_str());
+
+    // The unified hover zone covers the bubble, the side bar, the corner button and (when open)
+    // the reaction picker, with a small buffer so moving between them keeps everything up.
+    let mut hover_zone = bubble_rect.union(bar_rect).union(react_btn).expand2(Vec2::new(10.0, 10.0));
+    if picker_open {
+        hover_zone = hover_zone.union(picker_rect.expand(8.0));
+    }
+
     let bar_area_id = Id::new(("hover_reaction_bar", idx, msg.ts, &msg.id));
     let bar_layer_id = egui::LayerId::new(egui::Order::Foreground, bar_area_id);
 
@@ -6752,8 +6780,15 @@ pub(super) fn render_hover_reaction_bar(
         .input(|i| i.pointer.hover_pos().or(i.pointer.interact_pos()));
     let top_layer = pointer_pos.and_then(|p| ui.ctx().layer_id_at(p));
     let pointer_hits_chat = top_layer.is_none_or(|l| l == ui.layer_id());
-    let pointer_hits_chat_or_bar =
-        top_layer.is_none_or(|l| l == ui.layer_id() || l == bar_layer_id);
+    let corner_layer_id = egui::LayerId::new(
+        egui::Order::Foreground,
+        Id::new(("reaction_corner_btn", msg_key.as_str())),
+    );
+    let picker_layer_id =
+        egui::LayerId::new(egui::Order::Foreground, Id::new(("reaction_picker", msg_key.as_str())));
+    let pointer_hits_chat_or_bar = top_layer.is_none_or(|l| {
+        l == ui.layer_id() || l == bar_layer_id || l == corner_layer_id || l == picker_layer_id
+    });
     let in_hover_zone =
         pointer_hits_chat_or_bar && pointer_pos.is_some_and(|p| hover_zone.contains(p));
     let in_bubble = pointer_hits_chat
@@ -6826,39 +6861,6 @@ pub(super) fn render_hover_reaction_bar(
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing = Vec2::new(3.0, 0.0);
-
-                        let (h_rect, h_resp) =
-                            ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
-                        if h_resp.hovered() {
-                            ui.painter().rect_filled(h_rect, Rounding::same(6.0), pal.bg_hover);
-                        }
-                        if let Some(tex) = emoji_textures.get("heart") {
-                            let icon = Rect::from_center_size(
-                                h_rect.center(),
-                                Vec2::splat(if h_resp.hovered() { 16.0 } else { 14.0 }),
-                            );
-                            ui.painter().image(
-                                tex.id(),
-                                icon,
-                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                                Color32::WHITE,
-                            );
-                        } else {
-                            ui.painter().text(
-                                h_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                "❤",
-                                FontId::proportional(13.0),
-                                pal.danger,
-                            );
-                        }
-                        if h_resp
-                            .on_hover_cursor(CursorIcon::PointingHand)
-                            .on_hover_text("Thả tim · chuột phải vào tin để chọn cảm xúc khác")
-                            .clicked()
-                        {
-                            action = Some(BubbleAction::React("❤️"));
-                        }
 
                         let (r_rect, r_resp) =
                             ui.allocate_exact_size(Vec2::splat(24.0), Sense::click());
@@ -6935,12 +6937,295 @@ pub(super) fn render_hover_reaction_bar(
                 });
         });
 
+    if action.is_none() {
+        action = render_reaction_corner(ui, msg, &msg_key, react_btn, picker_rect, picker_open, pal, emoji_textures);
+    }
+
     if action.is_some() {
-        ui.ctx().data_mut(|d| d.remove::<String>(hover_id));
+        ui.ctx().data_mut(|d| {
+            d.remove::<String>(hover_id);
+            d.remove::<String>(picker_id);
+        });
         ui.ctx().request_repaint();
     }
 
     action
+}
+
+const REACT_BTN_SIZE: f32 = 24.0;
+const PICKER_CELL: f32 = 34.0;
+
+/// Where the six-reaction picker opens: above the bubble (so it never covers the message),
+/// right-aligned with the corner button and kept on screen; below the button if there is no room.
+fn reaction_picker_rect(clip: Rect, bubble_rect: Rect, react_btn: Rect) -> Rect {
+    let w = PICKER_CELL * REACTION_LIST.len() as f32 + 12.0;
+    let h = PICKER_CELL + 10.0;
+    let x = (react_btn.right() - w).clamp(clip.left() + 6.0, (clip.right() - w - 6.0).max(clip.left() + 6.0));
+    let above = bubble_rect.top() - h - 4.0;
+    let y = if above >= clip.top() + 4.0 { above } else { react_btn.bottom() + 6.0 };
+    Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h))
+}
+
+thread_local! {
+    /// Signed-in user ID, set by the workspace each frame, to find our own reaction.
+    static MY_UIN: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+}
+
+pub(super) fn set_my_uin(uin: &str) {
+    MY_UIN.with(|c| {
+        if c.borrow().as_str() != uin {
+            *c.borrow_mut() = uin.to_string();
+        }
+    });
+}
+
+/// The user's own current reaction on a message (from the reactor lists), if any.
+fn my_reaction(msg: &ChatMessage) -> Option<&'static str> {
+    let me = MY_UIN.with(|c| c.borrow().clone());
+    if me.is_empty() {
+        return None;
+    }
+    let mine = msg
+        .reaction_summaries
+        .iter()
+        .find(|s| s.count > 0 && (s.reactor_ids.iter().any(|id| *id == me) || s.reactor_counts.contains_key(&me)))?;
+    REACTION_LIST
+        .iter()
+        .find(|(e, _, _)| emoji_to_tex_key(e) == emoji_to_tex_key(&mine.emoji))
+        .map(|(e, _, _)| *e)
+}
+
+/// Corner "Thích" button and the reaction picker it opens (Zalo PC layout).
+#[allow(clippy::too_many_arguments)]
+fn render_reaction_corner(
+    ui: &mut egui::Ui,
+    msg: &ChatMessage,
+    msg_key: &str,
+    react_btn: Rect,
+    picker_rect: Rect,
+    picker_open: bool,
+    pal: &ThemePalette,
+    emoji_textures: &HashMap<String, TextureHandle>,
+) -> Option<BubbleAction> {
+    let picker_id = Id::new("reaction_picker_open");
+    let mut action = None;
+    let mine = my_reaction(msg);
+
+    egui::Area::new(Id::new(("reaction_corner_btn", msg_key)))
+        .order(egui::Order::Foreground)
+        .fixed_pos(react_btn.min)
+        .show(ui.ctx(), |ui| {
+            let (r, resp) = ui.allocate_exact_size(react_btn.size(), Sense::click());
+            let hovered = resp.hovered();
+            ui.painter().circle_filled(
+                r.center(),
+                r.width() * 0.5,
+                if pal.is_dark { Color32::from_rgb(30, 33, 37) } else { Color32::WHITE },
+            );
+            ui.painter().circle_stroke(
+                r.center(),
+                r.width() * 0.5,
+                Stroke::new(1.0_f32, if hovered { pal.primary } else { pal.border }),
+            );
+            let key = emoji_to_tex_key(mine.unwrap_or("👍"));
+            if let Some(tex) = emoji_textures.get(key) {
+                let tint = if mine.is_some() || hovered {
+                    Color32::WHITE
+                } else {
+                    Color32::from_white_alpha(150)
+                };
+                ui.painter().image(
+                    tex.id(),
+                    Rect::from_center_size(r.center(), Vec2::splat(15.0)),
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    tint,
+                );
+            } else {
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "👍", FontId::proportional(12.0), pal.text_secondary);
+            }
+            if hovered {
+                ui.ctx().data_mut(|d| d.insert_temp(picker_id, msg_key.to_string()));
+            }
+            let resp = resp.on_hover_cursor(CursorIcon::PointingHand);
+            if resp.clicked() {
+                // Click toggles: the same reaction again clears it, as in Zalo.
+                action = Some(BubbleAction::React(match mine {
+                    Some(_) => crate::chat::CLEAR_REACTION_CODE,
+                    None => "👍",
+                }));
+            }
+        });
+
+    if picker_open && action.is_none() {
+        egui::Area::new(Id::new(("reaction_picker", msg_key)))
+            .order(egui::Order::Foreground)
+            .fixed_pos(picker_rect.min)
+            .show(ui.ctx(), |ui| {
+                let (frame_rect, _) = ui.allocate_exact_size(picker_rect.size(), Sense::hover());
+                ui.painter().add(egui::epaint::Shadow {
+                    offset: Vec2::new(0.0, 3.0),
+                    blur: 12.0,
+                    spread: 0.0,
+                    color: Color32::from_black_alpha(if pal.is_dark { 140 } else { 40 }),
+                }
+                .as_shape(frame_rect, Rounding::same(frame_rect.height() * 0.5)));
+                ui.painter().rect(
+                    frame_rect,
+                    Rounding::same(frame_rect.height() * 0.5),
+                    if pal.is_dark { Color32::from_rgb(28, 31, 35) } else { Color32::WHITE },
+                    Stroke::new(1.0_f32, pal.border),
+                );
+                for (k, (emoji, key, label)) in REACTION_LIST.iter().enumerate() {
+                    let cell = Rect::from_min_size(
+                        Pos2::new(frame_rect.left() + 6.0 + PICKER_CELL * k as f32, frame_rect.top() + 5.0),
+                        Vec2::splat(PICKER_CELL),
+                    );
+                    let resp = ui
+                        .interact(cell, Id::new(("reaction_pick", msg_key, k)), Sense::click())
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text(*label);
+                    let hovered = resp.hovered();
+                    // Hovered emoji grows and lifts slightly, like Zalo's picker.
+                    let size = if hovered { 30.0 } else { 24.0 };
+                    let center = cell.center() - Vec2::new(0.0, if hovered { 3.0 } else { 0.0 });
+                    if mine == Some(*emoji) {
+                        ui.painter().circle_filled(cell.center(), PICKER_CELL * 0.46, pal.bg_selected);
+                    }
+                    if let Some(tex) = emoji_textures.get(*key) {
+                        ui.painter().image(
+                            tex.id(),
+                            Rect::from_center_size(center, Vec2::splat(size)),
+                            Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                            Color32::WHITE,
+                        );
+                    } else {
+                        ui.painter().text(center, egui::Align2::CENTER_CENTER, *emoji, FontId::proportional(size * 0.8), pal.text_primary);
+                    }
+                    if hovered {
+                        ui.ctx().request_repaint();
+                    }
+                    if resp.clicked() {
+                        action = Some(BubbleAction::React(if mine == Some(*emoji) {
+                            crate::chat::CLEAR_REACTION_CODE
+                        } else {
+                            emoji
+                        }));
+                    }
+                }
+            });
+    }
+    action
+}
+
+/// Reaction summary pill drawn on the bubble's bottom edge (Zalo PC), left of the corner button.
+pub(super) fn render_reaction_overlay(
+    ui: &mut egui::Ui,
+    bubble_rect: Rect,
+    msg: &ChatMessage,
+    pal: &ThemePalette,
+    emoji_textures: &HashMap<String, TextureHandle>,
+) -> Option<BubbleAction> {
+    let items = reaction_items(msg);
+    let total: u64 = items.iter().map(|(_, c)| *c).sum();
+    if total == 0 {
+        return None;
+    }
+    let shown = items.len().min(3);
+    let count_txt = total.to_string();
+    let count_galley = ui.painter().layout_no_wrap(
+        count_txt,
+        FontId::new(11.0, crate::gui::theme::font_family_semibold()),
+        pal.text_primary,
+    );
+    let w = 8.0 + shown as f32 * 15.0 + 3.0 + count_galley.size().x + 8.0;
+    let h = 20.0;
+    let right = bubble_rect.right() - 13.0 - REACT_BTN_SIZE * 0.5 - 4.0;
+    let pill = Rect::from_min_size(
+        Pos2::new((right - w).max(bubble_rect.left() + 6.0), bubble_rect.bottom() - h * 0.5 - 1.0),
+        Vec2::new(w, h),
+    );
+    let painter = ui.painter();
+    painter.rect(
+        pill,
+        Rounding::same(h * 0.5),
+        if pal.is_dark { Color32::from_rgb(30, 33, 37) } else { Color32::WHITE },
+        Stroke::new(1.0_f32, pal.border),
+    );
+    let mut x = pill.left() + 8.0;
+    for (emoji, _) in items.iter().take(3) {
+        let c = Pos2::new(x + 7.0, pill.center().y);
+        match emoji_textures.get(emoji_to_tex_key(emoji)) {
+            Some(tex) => {
+                painter.image(
+                    tex.id(),
+                    Rect::from_center_size(c, Vec2::splat(14.0)),
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            }
+            None => {
+                painter.text(c, egui::Align2::CENTER_CENTER, emoji, FontId::proportional(11.0), pal.text_primary);
+            }
+        }
+        x += 15.0;
+    }
+    painter.galley(
+        Pos2::new(x + 3.0, pill.center().y - count_galley.size().y * 0.5),
+        count_galley,
+        pal.text_primary,
+    );
+    let resp = ui
+        .interact(pill, Id::new(("react_pill", &msg.id, msg.ts)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand)
+        .on_hover_ui(|ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
+                for (emoji, count) in &items {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing = Vec2::new(3.0, 0.0);
+                        match emoji_textures.get(emoji_to_tex_key(emoji)) {
+                            Some(tex) => {
+                                ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(18.0)));
+                            }
+                            None => {
+                                ui.label(RichText::new(emoji).size(14.0));
+                            }
+                        }
+                        ui.label(RichText::new(count.to_string()).size(12.5).strong());
+                    });
+                }
+            });
+        });
+    if resp.clicked() {
+        Some(BubbleAction::ShowReactions)
+    } else if resp.secondary_clicked() {
+        Some(BubbleAction::React(crate::chat::CLEAR_REACTION_CODE))
+    } else {
+        None
+    }
+}
+
+/// Reaction counts by emoji, most used first.
+fn reaction_items(msg: &ChatMessage) -> Vec<(String, u64)> {
+    let mut items: Vec<(String, u64)> = Vec::new();
+    let mut add = |e: &str, c: u64| {
+        if let Some(pos) = items.iter().position(|(x, _)| x == e) {
+            items[pos].1 = items[pos].1.saturating_add(c);
+        } else {
+            items.push((e.to_string(), c));
+        }
+    };
+    if !msg.reaction_summaries.is_empty() {
+        for s in msg.reaction_summaries.iter().filter(|s| s.count > 0) {
+            add(&s.emoji, s.count);
+        }
+    } else {
+        for r in &msg.reactions {
+            add(r, 1);
+        }
+    }
+    items.sort_by(|a, b| b.1.cmp(&a.1));
+    items
 }
 
 /// Vẽ bản dịch dưới tin gốc: đường kẻ + text nghiêng màu muted.
@@ -6967,7 +7252,13 @@ pub(super) fn render_reactions(
     // Pin badge display parked until server-side pinning is fully integrated (avoid showing mock data).
     let has_pin = false;
     let has_star = msg.is_starred;
-    let has_react = !msg.reactions.is_empty() || !msg.reaction_summaries.is_empty();
+    // Reaction counts are drawn on the bubble's edge by `render_reaction_overlay`; here we only
+    // keep room for that pill inside the bubble.
+    let has_react = false;
+    let needs_room = reaction_items(msg).iter().any(|(_, c)| *c > 0);
+    if needs_room {
+        ui.add_space(9.0);
+    }
 
     if !has_pin && !has_star && !has_react {
         return None;
