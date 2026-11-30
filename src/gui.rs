@@ -5976,6 +5976,18 @@ impl ZaloGuiApp {
 
 /// Hiện file trong trình quản lý file của OS (Finder/Explorer/xdg-open cha).
 /// Fire-and-forget: lỗi mở bị bỏ qua, không bao giờ panic UI (#102).
+/// Explorer's `/select,"<path>"` argument: drops the `\\?\` verbatim prefix that
+/// `canonicalize` adds (keeping UNC shares) and uses backslashes.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+pub(crate) fn explorer_select_arg(full: &str) -> String {
+    let plain = if let Some(unc) = full.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{unc}")
+    } else {
+        full.strip_prefix(r"\\?\").unwrap_or(full).to_string()
+    };
+    format!("/select,\"{}\"", plain.replace('/', "\\"))
+}
+
 fn reveal_in_file_manager(path: &str) {
     #[cfg(target_os = "macos")]
     {
@@ -5983,8 +5995,16 @@ fn reveal_in_file_manager(path: &str) {
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        // Explorer only understands `/select,"C:\dir\file name.xls"`: an absolute path with
+        // backslashes, quoted after the comma. `Command::arg` would quote the whole
+        // `/select,...` token when the path has spaces, and Explorer then falls back to
+        // Documents, so the argument is passed raw.
+        let full = std::fs::canonicalize(path)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| path.to_string());
         let _ = std::process::Command::new("explorer")
-            .arg(format!("/select,{path}"))
+            .raw_arg(explorer_select_arg(&full))
             .spawn();
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -8061,5 +8081,23 @@ pub fn windows_close_action(quit: bool, close_to_tray: bool, active_call: bool) 
         WindowsCloseAction::Minimize
     } else {
         WindowsCloseAction::Park
+    }
+}
+
+#[cfg(test)]
+mod explorer_select_arg_tests {
+    use super::explorer_select_arg;
+
+    #[test]
+    fn quotes_path_with_spaces_and_backslashes() {
+        assert_eq!(
+            explorer_select_arg(r"\\?\C:\Users\quang\Downloads\DS HS ĐI ĐÀ LẠT.xls"),
+            r#"/select,"C:\Users\quang\Downloads\DS HS ĐI ĐÀ LẠT.xls""#
+        );
+        assert_eq!(explorer_select_arg("C:/a b/c.pdf"), r#"/select,"C:\a b\c.pdf""#);
+        assert_eq!(
+            explorer_select_arg(r"\\?\UNC\nas\share\x.doc"),
+            r#"/select,"\\nas\share\x.doc""#
+        );
     }
 }
