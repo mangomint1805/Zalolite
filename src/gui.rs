@@ -1337,6 +1337,8 @@ pub(crate) struct AppSettings {
     autostart_on_boot: bool,
     close_to_tray: bool,
     remember_login: bool,
+    /// Also take beta (pre-release) builds; off = stable releases only.
+    update_beta: bool,
     download_dir: String,
     #[serde(default)]
     pub(crate) storage_root: String,
@@ -1434,6 +1436,7 @@ impl Default for AppSettings {
             language: "Tiếng Việt".into(),
             autostart_on_boot: true,
             close_to_tray: false,
+            update_beta: false,
             remember_login: true,
             download_dir: default_dl,
             storage_root: String::new(),
@@ -1536,6 +1539,7 @@ impl AppSettings {
             .unwrap_or_default();
         settings.normalize_muted_threads_at(crate::login::unix_now() as i64);
         crate::storage_manager::set_storage_root(&settings.storage_root);
+        worker::UPDATE_BETA.store(settings.update_beta, std::sync::atomic::Ordering::Relaxed);
         settings
     }
 

@@ -5587,6 +5587,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
 
 const GITHUB_REPO: &str = "mangomint1805/zalolite";
 
+/// Update channel: `false` = stable releases only (`releases/latest` skips pre-releases),
+/// `true` = newest release including betas.
+pub(crate) static UPDATE_BETA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub(crate) async fn fetch_github_latest_release() -> Result<UpdateCheckResult, String> {
     let current_ver = env!("CARGO_PKG_VERSION").to_string();
     let client = reqwest::Client::builder()
@@ -5597,8 +5601,33 @@ pub(crate) async fn fetch_github_latest_release() -> Result<UpdateCheckResult, S
 
     let latest_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest");
     let mut rel_json: Option<serde_json::Value> = None;
+    let beta = UPDATE_BETA.load(std::sync::atomic::Ordering::Relaxed);
 
-    if let Ok(resp) = client
+    if beta {
+        // Newest non-draft release, pre-releases included (the list is newest first).
+        let list_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=10");
+        if let Ok(resp) = client
+            .get(&list_url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28")
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(arr) = resp.json::<serde_json::Value>().await {
+                    rel_json = arr.as_array().and_then(|a| {
+                        a.iter()
+                            .find(|r| !r.get("draft").and_then(|v| v.as_bool()).unwrap_or(false))
+                            .cloned()
+                    });
+                }
+            }
+        }
+    }
+
+    if rel_json.is_some() {
+        // Beta channel already resolved.
+    } else if let Ok(resp) = client
         .get(&latest_url)
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
@@ -5629,8 +5658,8 @@ pub(crate) async fn fetch_github_latest_release() -> Result<UpdateCheckResult, S
                             a.iter()
                                 .find(|r| {
                                     !r.get("draft").and_then(|v| v.as_bool()).unwrap_or(false)
+                                        && !r.get("prerelease").and_then(|v| v.as_bool()).unwrap_or(false)
                                 })
-                                .or_else(|| a.first())
                         })
                         .cloned()
                     {

@@ -4745,6 +4745,33 @@ impl ZaloGuiApp {
                                                         );
                                                     }
 
+                                                    // Update channel (Zalolite): stable by default; betas carry the
+                                                    // newest fixes that have not been confirmed yet.
+                                                    ui.add_space(10.0);
+                                                    let mut beta = self.settings.update_beta;
+                                                    if ui
+                                                        .checkbox(
+                                                            &mut beta,
+                                                            RichText::new("Nhận bản thử nghiệm (beta)")
+                                                                .size(12.5)
+                                                                .color(pal.text_primary),
+                                                        )
+                                                        .changed()
+                                                    {
+                                                        self.settings.update_beta = beta;
+                                                        worker::UPDATE_BETA.store(beta, std::sync::atomic::Ordering::Relaxed);
+                                                        self.settings.save();
+                                                    }
+                                                    ui.label(
+                                                        RichText::new(if beta {
+                                                            "Đang nhận cả bản thử nghiệm: có bản sửa sớm nhất nhưng có thể còn lỗi."
+                                                        } else {
+                                                            "Chỉ nhận bản ổn định đã được kiểm tra."
+                                                        })
+                                                        .size(11.2)
+                                                        .color(pal.text_muted),
+                                                    );
+
                                                     // 3) Concise Changelog Summary (bullet items only, no images/tables)
                                                     if let Some(ref info) = info_opt {
                                                         let bullets = extract_concise_changelog(

@@ -35,6 +35,11 @@ jobs:
           $exists = ($LASTEXITCODE -eq 0)
           $global:LASTEXITCODE = 0
           "EXISTS=$exists" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Test
+        if: env.EXISTS != 'True'
+        shell: pwsh
+        # A failing test stops the release, so a known-broken build never reaches the app.
+        run: cargo test --locked
       - name: Build binary & installer
         if: env.EXISTS != 'True'
         shell: pwsh
@@ -55,4 +60,12 @@ jobs:
         run: |
           $tag = "v$($env:VERSION)"
           $notes = "Zalolite $tag (fork of ctdozlite).`n`nLần đầu: tải file **setup** để cài. Các lần sau app tự báo cập nhật."
-          gh release create $tag (Get-ChildItem dist\*.exe).FullName dist\SHA256SUMS.txt --title "Zalolite $tag" --notes $notes --target $env:GITHUB_SHA --latest
+          # Releases are betas (pre-releases) unless the commit says "[stable]". The app's stable
+          # channel only follows `releases/latest`, which skips pre-releases; a beta is promoted
+          # by marking it as the latest release on GitHub.
+          $msg = git log -1 --pretty=%B
+          if ($msg -match '\[stable\]') {
+            gh release create $tag (Get-ChildItem dist\*.exe).FullName dist\SHA256SUMS.txt --title "Zalolite $tag" --notes $notes --target $env:GITHUB_SHA --latest
+          } else {
+            gh release create $tag (Get-ChildItem dist\*.exe).FullName dist\SHA256SUMS.txt --title "Zalolite $tag (beta)" --notes $notes --target $env:GITHUB_SHA --prerelease
+          }

@@ -6756,8 +6756,13 @@ pub(super) fn render_hover_reaction_bar(
 
     // Zalo PC: a small round "Thích" button sits on the bubble's bottom-right corner; hovering
     // it opens the six reactions above it.
+    // With reactions the pill owns the corner, so the button sits just left of it.
+    let btn_cx = match reaction_pill_rect(ui, bubble_rect, msg) {
+        Some(pill) => pill.left() - REACT_BTN_SIZE * 0.5 - 4.0,
+        None => bubble_rect.right() - 13.0,
+    };
     let react_btn = Rect::from_center_size(
-        Pos2::new(bubble_rect.right() - 13.0, bubble_rect.bottom() - 1.0),
+        Pos2::new(btn_cx.max(bubble_rect.left() + REACT_BTN_SIZE * 0.5), bubble_rect.bottom() - 1.0),
         Vec2::splat(REACT_BTN_SIZE),
     );
     let picker_id = Id::new("reaction_picker_open");
@@ -7117,7 +7122,29 @@ fn render_reaction_corner(
     action
 }
 
-/// Reaction summary pill drawn on the bubble's bottom edge (Zalo PC), left of the corner button.
+/// Geometry of the reaction summary pill: right-aligned on the bubble's bottom edge.
+fn reaction_pill_rect(ui: &egui::Ui, bubble_rect: Rect, msg: &ChatMessage) -> Option<Rect> {
+    let items = reaction_items(msg);
+    let total: u64 = items.iter().map(|(_, c)| *c).sum();
+    if total == 0 {
+        return None;
+    }
+    let shown = items.len().min(3) as f32;
+    let count_w = ui
+        .painter()
+        .layout_no_wrap(total.to_string(), FontId::new(11.0, crate::gui::theme::font_family_semibold()), Color32::WHITE)
+        .size()
+        .x;
+    let w = 8.0 + shown * 15.0 + 3.0 + count_w + 8.0;
+    let h = 20.0;
+    let right = bubble_rect.right() - 8.0;
+    Some(Rect::from_min_size(
+        Pos2::new((right - w).max(bubble_rect.left() + 6.0), bubble_rect.bottom() - h * 0.5 - 1.0),
+        Vec2::new(w, h),
+    ))
+}
+
+/// Reaction summary pill drawn on the bubble's bottom edge (Zalo PC), flush right.
 pub(super) fn render_reaction_overlay(
     ui: &mut egui::Ui,
     bubble_rect: Rect,
@@ -7130,24 +7157,18 @@ pub(super) fn render_reaction_overlay(
     if total == 0 {
         return None;
     }
-    let shown = items.len().min(3);
-    let count_txt = total.to_string();
     let count_galley = ui.painter().layout_no_wrap(
-        count_txt,
+        total.to_string(),
         FontId::new(11.0, crate::gui::theme::font_family_semibold()),
         pal.text_primary,
     );
-    let w = 8.0 + shown as f32 * 15.0 + 3.0 + count_galley.size().x + 8.0;
-    let h = 20.0;
-    let right = bubble_rect.right() - 13.0 - REACT_BTN_SIZE * 0.5 - 4.0;
-    let pill = Rect::from_min_size(
-        Pos2::new((right - w).max(bubble_rect.left() + 6.0), bubble_rect.bottom() - h * 0.5 - 1.0),
-        Vec2::new(w, h),
-    );
+    let Some(pill) = reaction_pill_rect(ui, bubble_rect, msg) else {
+        return None;
+    };
     let painter = ui.painter();
     painter.rect(
         pill,
-        Rounding::same(h * 0.5),
+        Rounding::same(pill.height() * 0.5),
         if pal.is_dark { Color32::from_rgb(30, 33, 37) } else { Color32::WHITE },
         Stroke::new(1.0_f32, pal.border),
     );
