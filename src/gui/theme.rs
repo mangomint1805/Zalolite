@@ -130,6 +130,43 @@ impl ThemePalette {
         }
     }
 
+    pub(super) fn nso() -> Self {
+        // Zalolite "NSO": pastel pink/lavender surfaces with violet accents, after the
+        // desktop UI of Needy Streamer Overload. Light palette; text keeps >= 4.5:1 contrast.
+        Self {
+            is_dark: false,
+            bg_app: Color32::from_rgb(252, 239, 248),          // #FCEFF8 pastel pink
+            bg_sidebar: Color32::from_rgb(248, 230, 244),      // #F8E6F4
+            bg_chat_canvas: Color32::from_rgb(244, 233, 252),  // #F4E9FC lavender
+            bg_elevated: Color32::WHITE,                       // #FFFFFF
+            bg_hover: Color32::from_rgb(244, 221, 240),        // #F4DDF0
+            bg_selected: Color32::from_rgb(234, 217, 255),     // #EAD9FF
+            bg_input: Color32::WHITE,                          // #FFFFFF
+            bg_input_track: Color32::from_rgb(241, 226, 247),  // #F1E2F7 segmented track
+            border: Color32::from_rgb(217, 184, 232),          // #D9B8E8
+            text_primary: Color32::from_rgb(59, 31, 92),       // #3B1F5C (10.3-13.7:1)
+            text_secondary: Color32::from_rgb(90, 59, 126),    // #5A3B7E (6.7-8.9:1)
+            text_muted: Color32::from_rgb(106, 84, 130),       // #6A5482 (4.95-6.56:1)
+            primary: Color32::from_rgb(122, 63, 208),          // #7A3FD0 (6.09:1 with white)
+            primary_hover: Color32::from_rgb(106, 47, 192),    // #6A2FC0
+            accent_online: Color32::from_rgb(27, 122, 80),     // #1B7A50
+            danger: Color32::from_rgb(176, 18, 78),            // #B0124E
+            danger_text: Color32::from_rgb(176, 18, 78),       // #B0124E
+            warning: Color32::from_rgb(138, 82, 0),            // #8A5200
+            reaction_star: Color32::from_rgb(224, 69, 123),    // #E0457B NSO pink
+            code_bg: Color32::from_rgb(246, 236, 250),         // #F6ECFA
+            link_text: Color32::from_rgb(114, 50, 196),        // #7232C4
+            primary_fg: Color32::WHITE,
+            bubble_out_bg: Color32::from_rgb(255, 211, 236),   // #FFD3EC pink
+            bubble_out_text: Color32::from_rgb(59, 31, 92),    // #3B1F5C (10.3:1)
+            bubble_out_meta: Color32::from_rgb(116, 65, 110),  // #74416E (5.79:1)
+            bubble_in_bg: Color32::WHITE,                      // #FFFFFF
+            bubble_in_border: Color32::from_rgb(228, 203, 239), // #E4CBEF
+            bubble_in_text: Color32::from_rgb(59, 31, 92),     // #3B1F5C
+            bubble_in_meta: Color32::from_rgb(106, 84, 130),   // #6A5482 (6.56:1)
+        }
+    }
+
     pub(super) fn apply_to_ctx_with_anim(
         &self,
         ctx: &egui::Context,
@@ -214,6 +251,23 @@ impl ThemePalette {
         };
         if let Ok(raw) = std::fs::read_to_string("theme.json") {
             base.apply_json_overrides(&raw);
+        }
+        base
+    }
+
+    /// Load the palette for a `theme_mode` setting. `"nso"` has its own palette and only takes
+    /// overrides from the `nso` section of `theme.json`, so light-mode overrides never leak in.
+    pub(super) fn load_for_mode(theme_mode: &str, dark_mode: bool) -> Self {
+        if theme_mode != "nso" {
+            return Self::load_with_custom_override(dark_mode);
+        }
+        let mut base = Self::nso();
+        if let Ok(raw) = std::fs::read_to_string("theme.json") {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                if let Some(section) = val.get("nso") {
+                    base.apply_json_overrides(&section.to_string());
+                }
+            }
         }
         base
     }

@@ -3228,14 +3228,14 @@ impl ZaloGuiApp {
                                                     ui.set_min_width(card_avail_w);
                                                     ui.set_max_width(card_avail_w);
                                                     ui.horizontal(|ui| {
-                                                        let col_w = ((card_avail_w - 24.0) / 3.0)
-                                                            .clamp(76.0, 132.0);
+                                                        let col_w = ((card_avail_w - 36.0) / 4.0)
+                                                            .clamp(64.0, 132.0);
                                                         let gap = if col_w < 110.0 {
                                                             8.0_f32
                                                         } else {
                                                             18.0_f32
                                                         };
-                                                        let total_w = col_w * 3.0 + gap * 2.0;
+                                                        let total_w = col_w * 4.0 + gap * 3.0;
                                                         let left_pad =
                                                             ((card_avail_w - total_w) * 0.5).max(0.0);
                                                         if left_pad > 0.0 {
@@ -3246,6 +3246,7 @@ impl ZaloGuiApp {
                                                             ("light", "Sáng", false),
                                                             ("dark", "Tối", true),
                                                             ("system", "Hệ thống", true),
+                                                            ("nso", "NSO", false),
                                                         ] {
                                                             let selected =
                                                                 self.settings.theme_mode == mode_key;
@@ -3310,7 +3311,12 @@ impl ZaloGuiApp {
                                                                         ui.painter().rect_filled(
                                                                             card_r,
                                                                             Rounding::same(8.0),
-                                                                            if is_dark_val {
+                                                                            if mode_key == "nso" {
+                                                                                // NSO preview: pastel pink window
+                                                                                Color32::from_rgb(
+                                                                                    252, 239, 248,
+                                                                                )
+                                                                            } else if is_dark_val {
                                                                                 Color32::from_rgb(
                                                                                     29, 32, 37,
                                                                                 )
@@ -3339,9 +3345,15 @@ impl ZaloGuiApp {
                                                                             card_r.top() + 22.0,
                                                                         ),
                                                                         5.5,
-                                                                        Color32::from_rgb(
-                                                                            0, 104, 255,
-                                                                        ),
+                                                                        if mode_key == "nso" {
+                                                                            Color32::from_rgb(
+                                                                                122, 63, 208,
+                                                                            )
+                                                                        } else {
+                                                                            Color32::from_rgb(
+                                                                                0, 104, 255,
+                                                                            )
+                                                                        },
                                                                     );
                                                                     let mock_in = Rect::from_min_size(
                                                                         Pos2::new(
@@ -3374,9 +3386,15 @@ impl ZaloGuiApp {
                                                                     ui.painter().rect_filled(
                                                                         mock_out,
                                                                         Rounding::same(4.0),
-                                                                        Color32::from_rgb(
-                                                                            0, 104, 255,
-                                                                        ),
+                                                                        if mode_key == "nso" {
+                                                                            Color32::from_rgb(
+                                                                                255, 211, 236,
+                                                                            )
+                                                                        } else {
+                                                                            Color32::from_rgb(
+                                                                                0, 104, 255,
+                                                                            )
+                                                                        },
                                                                     );
 
                                                                     ui.add_space(6.0);
