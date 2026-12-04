@@ -1356,7 +1356,7 @@ pub(crate) struct AppSettings {
     friend_src_qr: bool,
     friend_src_group: bool,
     friend_src_card: bool,
-    pub(crate) theme_mode: String, // "light" | "dark" | "system"
+    pub(crate) theme_mode: String, // "light" | "dark" | "system" | "nso"
     pub(crate) use_avatar_as_wallpaper: bool,
     pub(crate) font_family: String,
     pub(crate) font_scale: f32,
@@ -2241,7 +2241,8 @@ impl ZaloGuiApp {
             loaded_settings.block_seen,
         );
         let dark_mode = resolve_dark_mode(&loaded_settings.theme_mode, &cc.egui_ctx);
-        let mut initial_palette = ThemePalette::load_with_custom_override(dark_mode);
+        let mut initial_palette =
+            ThemePalette::load_for_mode(&loaded_settings.theme_mode, dark_mode);
         initial_palette.apply_custom_colors(
             loaded_settings.custom_primary_color.as_deref(),
             loaded_settings.custom_accent_color.as_deref(),
@@ -3094,7 +3095,7 @@ impl ZaloGuiApp {
     }
 
     pub(super) fn refresh_cached_palette(&mut self) {
-        let mut pal = ThemePalette::load_with_custom_override(self.dark_mode);
+        let mut pal = ThemePalette::load_for_mode(&self.settings.theme_mode, self.dark_mode);
         pal.apply_custom_colors(
             self.settings.custom_primary_color.as_deref(),
             self.settings.custom_accent_color.as_deref(),
@@ -7700,7 +7701,7 @@ fn default_scroll_speed() -> f32 {
 
 pub(super) fn resolve_dark_mode(theme_mode: &str, ctx: &egui::Context) -> bool {
     match theme_mode {
-        "light" => false,
+        "light" | "nso" => false,
         "system" => {
             if let Some(sys) = ctx.input(|i| i.raw.system_theme) {
                 sys == egui::Theme::Dark
