@@ -5754,7 +5754,9 @@ async fn apply_github_release_update(
     let name_low = asset_name.to_lowercase();
     let is_portable_bin =
         (cfg!(target_os = "windows") && name_low.ends_with(".exe") && !name_low.contains("setup"))
-            || (cfg!(target_os = "linux") && name_low.ends_with(".appimage"));
+            || (cfg!(target_os = "linux")
+                && (name_low.ends_with(".appimage")
+                    || crate::updater::is_linux_portable_name(&name_low)));
 
     if is_portable_bin {
         if let Ok(exe_path) = std::env::current_exe() {

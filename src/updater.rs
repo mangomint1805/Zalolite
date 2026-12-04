@@ -91,7 +91,7 @@ pub fn verify_asset_integrity(
     if name.ends_with(".exe") && !bytes.starts_with(b"MZ") {
         return Err("File cập nhật không có chữ ký PE hợp lệ".into());
     }
-    if name.ends_with(".appimage") && !bytes.starts_with(b"\x7fELF") {
+    if (name.ends_with(".appimage") || is_linux_portable_name(&name)) && !bytes.starts_with(b"\x7fELF") {
         return Err("File cập nhật không có chữ ký ELF hợp lệ".into());
     }
     if (name.ends_with(".tar.gz") || name.ends_with(".tgz")) && !bytes.starts_with(&[0x1f, 0x8b]) {
@@ -427,6 +427,13 @@ pub fn is_newer_semver(remote: &str, current: &str) -> bool {
     parse(remote) > parse(current)
 }
 
+/// Zalolite's raw Linux binary asset (`zalolite-<ver>-portable-linux-x86_64`, no extension).
+pub fn is_linux_portable_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n.contains("-portable-linux") && !n.ends_with(".tar.gz") && !n.ends_with(".tgz")
+        && !n.ends_with(".deb") && !n.ends_with(".appimage") && !n.ends_with(".txt")
+}
+
 /// Score a release asset filename for a target `(os, arch)` pair.
 /// Returns `<= 0` when the asset is incompatible with the platform.
 pub fn select_platform_asset_score(name: &str, target_os: &str, target_arch: &str) -> i32 {
@@ -518,7 +525,10 @@ pub fn select_platform_asset_score(name: &str, target_os: &str, target_arch: &st
             {
                 return 0;
             }
-            let base = if n_low.ends_with(".appimage") {
+            let base = if is_linux_portable_name(&n_low) {
+                // Raw binary: replaced in place, so updates need no installer or sudo.
+                95
+            } else if n_low.ends_with(".appimage") {
                 90
             } else if n_low.ends_with(".deb") && !n_low.contains("legacy") {
                 80

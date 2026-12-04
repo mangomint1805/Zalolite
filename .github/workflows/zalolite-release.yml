@@ -1,7 +1,7 @@
-name: Zalolite Windows release
+name: Zalolite release
 
-# Builds the Windows installer and portable exe, then publishes a GitHub Release.
-# The in-app updater reads `releases/latest` of this repository.
+# Builds Windows (installer + portable exe) and Linux (tar.gz + portable binary), then publishes
+# one GitHub Release. The in-app updater reads the releases of this repository.
 # Runs on every push to main; it only builds when Cargo.toml has a version with no release yet.
 on:
   push:
@@ -16,32 +16,42 @@ env:
   CMAKE_POLICY_VERSION_MINIMUM: "3.5"
 
 jobs:
+  version:
+    name: Resolve version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      exists: ${{ steps.v.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ver=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
+          if gh release view "v$ver" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
   windows:
-    name: Build & publish (Windows x86_64)
+    name: Build (Windows x86_64)
+    needs: version
+    if: needs.version.outputs.exists != 'true'
     runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Resolve version
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $ver = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
-            Where-Object { $_.name -eq 'ctdozlite' } | Select-Object -ExpandProperty version
-          "VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
-          gh release view "v$ver" --repo $env:GITHUB_REPOSITORY *> $null
-          $exists = ($LASTEXITCODE -eq 0)
-          $global:LASTEXITCODE = 0
-          "EXISTS=$exists" | Out-File -FilePath $env:GITHUB_ENV -Append
       - name: Test
-        if: env.EXISTS != 'True'
         shell: pwsh
         # A failing test stops the release, so a known-broken build never reaches the app.
         run: cargo test --locked
       - name: Build binary & installer
-        if: env.EXISTS != 'True'
         shell: pwsh
         run: |
           cargo build --release --locked --bin ctdozlite
@@ -49,23 +59,72 @@ jobs:
           Copy-Item target\release\ctdozlite.exe "dist\zalolite-$($env:VERSION)-portable-windows-x86_64.exe"
           iscc "/DMyAppVersion=$($env:VERSION)" packaging\windows\installer.iss
           Move-Item dist\zalolite-setup-windows-x86_64.exe "dist\zalolite-$($env:VERSION)-setup-windows-x86_64.exe" -Force
-          Get-ChildItem dist\*.exe | ForEach-Object {
-            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
-          } | Out-File -Encoding ascii dist\SHA256SUMS.txt
-      - name: Publish release
-        if: env.EXISTS != 'True'
-        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows
+          path: dist/*.exe
+
+  linux:
+    name: Build (Linux x86_64)
+    needs: version
+    if: needs.version.outputs.exists != 'true'
+    # Oldest supported runner, so the binary runs on Ubuntu/Xubuntu 22.04 and newer (glibc).
+    runs-on: ubuntu-22.04
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config cmake libasound2-dev libopus-dev \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Test
+        run: cargo test --locked
+      - name: Build binary & tarball
+        run: |
+          cargo build --release --locked --bin ctdozlite
+          mkdir -p dist "stage/zalolite-$VERSION"
+          s="stage/zalolite-$VERSION"
+          install -m 755 target/release/ctdozlite "$s/zalolite"
+          install -m 755 packaging/linux/zalolite/install.sh packaging/linux/zalolite/uninstall.sh "$s/"
+          install -m 644 packaging/linux/zalolite/zalolite.desktop "$s/"
+          install -m 644 src/assets/app_icon.png "$s/zalolite.png"
+          tar -C stage -czf "dist/zalolite-$VERSION-linux-x86_64.tar.gz" "zalolite-$VERSION"
+          install -m 755 target/release/ctdozlite "dist/zalolite-$VERSION-portable-linux-x86_64"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*
+
+  publish:
+    name: Publish release
+    needs: [version, windows, linux]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v$($env:VERSION)"
-          $notes = "Zalolite $tag (fork of ctdozlite).`n`nLần đầu: tải file **setup** để cài. Các lần sau app tự báo cập nhật."
+          cd dist
+          sha256sum zalolite-* > SHA256SUMS.txt
+          cd ..
+          tag="v$VERSION"
+          notes=$(printf 'Zalolite %s (fork of ctdozlite).\n\n**Windows** — lần đầu: tải file **setup** để cài.\n**Linux (Ubuntu/Xubuntu 22.04+)** — lần đầu: tải file **linux-x86_64.tar.gz**, giải nén rồi chạy `./install.sh`.\n\nCác lần sau app tự báo cập nhật.' "$tag")
           # Releases are betas (pre-releases) unless the commit says "[stable]". The app's stable
           # channel only follows `releases/latest`, which skips pre-releases; a beta is promoted
           # by marking it as the latest release on GitHub.
-          $msg = git log -1 --pretty=%B
-          if ($msg -match '\[stable\]') {
-            gh release create $tag (Get-ChildItem dist\*.exe).FullName dist\SHA256SUMS.txt --title "Zalolite $tag" --notes $notes --target $env:GITHUB_SHA --latest
-          } else {
-            gh release create $tag (Get-ChildItem dist\*.exe).FullName dist\SHA256SUMS.txt --title "Zalolite $tag (beta)" --notes $notes --target $env:GITHUB_SHA --prerelease
-          }
+          if git log -1 --pretty=%B | grep -q '\[stable\]'; then
+            gh release create "$tag" dist/* --title "Zalolite $tag" --notes "$notes" --target "$GITHUB_SHA" --latest
+          else
+            gh release create "$tag" dist/* --title "Zalolite $tag (beta)" --notes "$notes" --target "$GITHUB_SHA" --prerelease
+          fi

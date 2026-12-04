@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Zalolite
+GenericName=Zalo
+Comment=Zalo nhẹ cho máy tính
+Exec=@BIN@ --gui
+Icon=zalolite
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=zalo;chat;zalolite;
+StartupWMClass=ctdozlite
