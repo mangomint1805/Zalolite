@@ -5386,7 +5386,9 @@ pub(super) fn render_chat_bubble(
                     loading_stickers,
                 );
             } else {
-                ui.add_space(30.0);
+                // Allocate (not add_space) so the item spacing after the gutter matches the
+                // avatar's; otherwise follow-up bubbles sit a few px left of the first one.
+                ui.allocate_exact_size(Vec2::new(30.0, 1.0), Sense::hover());
             }
 
             let fill = if has_sticker || is_frameless_photo {

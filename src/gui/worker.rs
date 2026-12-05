@@ -386,6 +386,8 @@ pub enum WorkerCmd {
         to_id: String,
         text: String,
         is_group: bool,
+        /// `@name` tags picked in the composer as (display name, uid); uid `-1` is @All.
+        mentions: Vec<(String, String)>,
     },
     SendQuote {
         to_id: String,
@@ -1538,6 +1540,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         to_id: o.thread_id.clone(),
                                                         text: o.text.clone(),
                                                         is_group,
+                                                        mentions: Vec::new(),
                                                     });
                                                 }
                                             }
@@ -3534,6 +3537,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             to_id,
                             text,
                             is_group,
+                            mentions,
                         } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
@@ -3618,7 +3622,9 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                 }
 
-                                let res = if is_group {
+                                let res = if is_group && !mentions.is_empty() {
+                                    crate::chat::send_group_message_with_mentions(&s, &to_id, &text, &mentions, client_id).await
+                                } else if is_group {
                                     crate::chat::send_group_message_with_client_id(&s, &to_id, &text, client_id).await
                                 } else {
                                     crate::chat::send_message_with_client_id(&s, &to_id, &text, client_id).await

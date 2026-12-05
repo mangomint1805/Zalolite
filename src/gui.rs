@@ -1997,6 +1997,8 @@ pub struct ZaloGuiApp {
     composer_sticker_selected: Option<usize>,
     composer_mention_selected: usize,
     dismissed_mention_suggest_for: String,
+    /// `@name` tags picked in the composer as (name, uid); sent as real Zalo mentions.
+    composer_mention_picks: Vec<(String, String)>,
     composer_focus_pending: bool,
     /// Composer attachment queue (paste, drop, pickers, screenshots), capped at
     /// [`attachments::MAX_PENDING_ATTACHMENTS`].
@@ -2429,6 +2431,7 @@ impl ZaloGuiApp {
             composer_sticker_selected: None,
             composer_mention_selected: 0,
             dismissed_mention_suggest_for: String::new(),
+            composer_mention_picks: Vec::new(),
             composer_focus_pending: false,
             pending_attachments: Vec::new(),
             unread_counts: HashMap::new(),
@@ -3421,6 +3424,7 @@ impl ZaloGuiApp {
                                     to_id: o.thread_id.clone(),
                                     text: o.text.clone(),
                                     is_group,
+                                    mentions: Vec::new(),
                                 });
                             }
                         }
@@ -5925,6 +5929,7 @@ impl ZaloGuiApp {
                                 to_id: o.thread_id.clone(),
                                 text: o.text.clone(),
                                 is_group,
+                                mentions: Vec::new(),
                             });
                         }
                     }

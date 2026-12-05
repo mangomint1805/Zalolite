@@ -2462,6 +2462,98 @@ pub(crate) async fn send_group_message_with_client_id(
     Ok(resp)
 }
 
+/// Build Zalo's `mentionInfo` entries for `@name` tags in `text`.
+///
+/// `pos`/`len` count UTF-16 units (Zalo clients index JS strings) and cover the leading `@`;
+/// `type` 1 marks @All (uid `-1`). A tag only counts when it ends at a word boundary, so
+/// `@An` does not match inside `@Anh`. Longer names win when two picks overlap.
+pub fn build_mention_info(text: &str, picks: &[(String, String)]) -> Vec<Value> {
+    let mut picks: Vec<&(String, String)> =
+        picks.iter().filter(|(n, u)| !n.trim().is_empty() && !u.is_empty()).collect();
+    picks.sort_by_key(|(n, _)| std::cmp::Reverse(n.chars().count()));
+    let mut taken: Vec<(usize, usize)> = Vec::new();
+    let mut out: Vec<(usize, Value)> = Vec::new();
+    for (name, uid) in picks {
+        let tag = format!("@{name}");
+        let mut from = 0;
+        while let Some(rel) = text[from..].find(&tag) {
+            let start = from + rel;
+            let end = start + tag.len();
+            from = end;
+            let before_ok = text[..start]
+                .chars()
+                .next_back()
+                .map_or(true, |c| c.is_whitespace() || "([{\"'<`".contains(c));
+            let after_ok = text[end..]
+                .chars()
+                .next()
+                .map_or(true, |c| !c.is_alphanumeric() && c != '_');
+            if !before_ok || !after_ok || taken.iter().any(|&(a, b)| start < b && a < end) {
+                continue;
+            }
+            taken.push((start, end));
+            let pos = text[..start].encode_utf16().count();
+            let len = tag.encode_utf16().count();
+            let kind = if uid == "-1" { 1 } else { 0 };
+            out.push((start, json!({ "pos": pos, "uid": uid, "len": len, "type": kind })));
+        }
+    }
+    out.sort_by_key(|(s, _)| *s);
+    out.into_iter().map(|(_, v)| v).collect()
+}
+
+/// Send a group text that tags members: `POST {domains.group}/api/group/mention?{common}`.
+///
+/// Same body as `group/sendmsg` plus `mentionInfo` (a JSON string). Endpoint and fields match
+/// the open-source zca-js client (`sendMessage` with `mentions`). Falls back to a plain
+/// `sendmsg` when none of the picked tags are still in the text.
+pub(crate) async fn send_group_message_with_mentions(
+    s: &Session,
+    grid: &str,
+    text: &str,
+    picks: &[(String, String)],
+    now: u64,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
+    let mentions = build_mention_info(&clean_text, picks);
+    if mentions.is_empty() {
+        return send_group_message_with_client_id(s, grid, text, now).await;
+    }
+    let clean_grid = grid
+        .trim_start_matches("group_")
+        .trim_start_matches('g')
+        .trim_start_matches('G');
+    let mut body = obj(&[
+        ("grid", json!(clean_grid)),
+        ("message", json!(clean_text)),
+        ("mentionInfo", json!(Value::Array(mentions).to_string())),
+        ("clientId", json!(now)),
+        ("imei", json!(s.imei)),
+        ("visibility", json!(0)),
+        ("ttl", json!(0)),
+    ]);
+    if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
+        map.insert("textProperties".into(), json!(tp));
+    }
+    let params = s.encoded_params(&body)?;
+    let url = format!("{}/api/group/mention?{}", s.domains.group, s.common_params());
+    let resp = s.post_form(&url, format!("params={params}")).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = resp.get("error_code").and_then(Value::as_i64) {
+        if code != 0 {
+            let msg = resp
+                .get("error_message")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown");
+            return Err(crate::session::SessionError::new(code, msg).into());
+        }
+    }
+    Ok(resp)
+}
+
 /// Format a byte count into a human-readable size string (e.g. `"1.4 MB"`, `"320 KB"`).
 pub fn format_file_size(bytes: u64) -> String {
     if bytes >= 1024 * 1024 {

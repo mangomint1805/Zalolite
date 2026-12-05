@@ -220,6 +220,12 @@ pub(crate) fn replace_active_mention_in_text(
     Some((new_text, new_cursor_char))
 }
 
+/// The active `@mention` query ending at `cursor_char`, or empty when there is none.
+pub(crate) fn mention_query_at_cursor(text: &str, cursor_char: usize) -> String {
+    let b = text.char_indices().nth(cursor_char).map(|(i, _)| i).unwrap_or(text.len());
+    extract_active_mention_query(&text[..b]).map(|(_, q)| q.to_string()).unwrap_or_default()
+}
+
 /// Cached sidebar filter+sort result (query, filter, len, fingerprint, selected, indices, at).
 pub(crate) type ThreadListCache = Option<(String, String, usize, u64, usize, Vec<usize>, std::time::Instant)>;
 
@@ -7061,6 +7067,9 @@ impl ZaloGuiApp {
                         }
                         None => self.input_message.as_str(),
                     };
+                    if self.input_message.is_empty() {
+                        self.composer_mention_picks.clear();
+                    }
                     let active_mention_info = if self.settings.suggest_mentions {
                         extract_active_mention_query(mention_head)
                             .map(|(pos, q)| (pos, q.to_string()))
@@ -9382,7 +9391,7 @@ impl ZaloGuiApp {
                                             if let Some(cand) =
                                                 mention_candidates.get(self.composer_mention_selected)
                                             {
-                                                chosen_mention = Some(cand.name.clone());
+                                                chosen_mention = Some((cand.name.clone(), cand.id.clone()));
                                             }
                                         }
                                     } else if !contextual_stickers.is_empty() && response.has_focus() {
@@ -9404,7 +9413,7 @@ impl ZaloGuiApp {
                                         self.composer_sticker_selected = None;
                                     }
 
-                                    if let Some(ref m_name) = chosen_mention {
+                                    if let Some((ref m_name, ref m_uid)) = chosen_mention {
                                         if let Some((new_text, new_cursor_char)) =
                                             replace_active_mention_in_text(
                                                 &self.input_message,
@@ -9412,6 +9421,7 @@ impl ZaloGuiApp {
                                                 m_name,
                                             )
                                         {
+                                            self.composer_mention_picks.push((m_name.clone(), m_uid.clone()));
                                             self.input_message = new_text;
                                             if let Some(mut st) =
                                                 egui::TextEdit::load_state(ui.ctx(), composer_id)
@@ -9423,7 +9433,10 @@ impl ZaloGuiApp {
                                                 st.store(ui.ctx(), composer_id);
                                             }
                                             self.composer_mention_selected = 0;
-                                            self.dismissed_mention_suggest_for.clear();
+                                            // The finished tag ("@All ") still parses as an active
+                                            // query that matches, so dismiss it or the popover never closes.
+                                            self.dismissed_mention_suggest_for =
+                                                mention_query_at_cursor(&self.input_message, new_cursor_char);
                                             response.request_focus();
                                         }
                                     }
@@ -9487,6 +9500,11 @@ impl ZaloGuiApp {
                                     } else if (send_clicked || enter_pressed) && can_send {
                                         let text = self.input_message.trim().to_string();
                                         self.input_message.clear();
+                                        let mention_picks: Vec<(String, String)> =
+                                            std::mem::take(&mut self.composer_mention_picks)
+                                                .into_iter()
+                                                .filter(|(n, _)| text.contains(&format!("@{n}")))
+                                                .collect();
                                         self.dismissed_sticker_suggest_for.clear();
                                         self.composer_sticker_selected = None;
                                         response.request_focus();
@@ -9526,6 +9544,7 @@ impl ZaloGuiApp {
                                                         to_id: thread_id.clone(),
                                                         text,
                                                         is_group,
+                                                        mentions: mention_picks.clone(),
                                                     });
                                                 }
                                             } else if let Some(quoted) = quoted {
@@ -9540,6 +9559,7 @@ impl ZaloGuiApp {
                                                     to_id: thread_id.clone(),
                                                     text,
                                                     is_group,
+                                                    mentions: mention_picks.clone(),
                                                 });
                                             }
                                         }
@@ -9584,7 +9604,7 @@ impl ZaloGuiApp {
                             );
                         }
                     }
-                    if let Some(mention_name) = click_chosen_mention {
+                    if let Some((mention_name, mention_uid)) = click_chosen_mention {
                         if let Some((new_text, new_cursor_char)) =
                             replace_active_mention_in_text(
                                 &self.input_message,
@@ -9592,6 +9612,7 @@ impl ZaloGuiApp {
                                 &mention_name,
                             )
                         {
+                            self.composer_mention_picks.push((mention_name.clone(), mention_uid));
                             self.input_message = new_text;
                             if let Some(mut st) =
                                 egui::TextEdit::load_state(ui.ctx(), composer_id)
@@ -9603,7 +9624,8 @@ impl ZaloGuiApp {
                                 st.store(ui.ctx(), composer_id);
                             }
                             self.composer_mention_selected = 0;
-                            self.dismissed_mention_suggest_for.clear();
+                            self.dismissed_mention_suggest_for =
+                                mention_query_at_cursor(&self.input_message, new_cursor_char);
                             self.composer_focus_pending = true;
                         }
                     }
@@ -10733,7 +10755,7 @@ impl ZaloGuiApp {
         candidates: &[MentionCandidate],
         selected_idx: usize,
         pal: &ThemePalette,
-    ) -> Option<String> {
+    ) -> Option<(String, String)> {
         if candidates.is_empty() {
             return None;
         }
@@ -10882,7 +10904,7 @@ impl ZaloGuiApp {
 
                                     if row_resp.on_hover_cursor(CursorIcon::PointingHand).clicked()
                                     {
-                                        chosen = Some(cand.name.clone());
+                                        chosen = Some((cand.name.clone(), cand.id.clone()));
                                     }
                                 }
                             });
