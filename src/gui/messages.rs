@@ -7419,6 +7419,11 @@ mod preview_tests {
     #[test]
     fn doc_preview_card_shows_limit_error_and_opens_next_document() {
         let ctx = egui::Context::default();
+        // The Zalolite file card uses the app's "semibold" family; bind it to the defaults here.
+        let mut fonts = egui::FontDefinitions::default();
+        let prop = fonts.families[&egui::FontFamily::Proportional].clone();
+        fonts.families.insert(egui::FontFamily::Name("semibold".into()), prop);
+        ctx.set_fonts(fonts);
         let palette = ThemePalette::dark();
         let msg = ChatMessage {
             id: "preview-message".to_string(),
