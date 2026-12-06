@@ -5665,8 +5665,18 @@ pub(super) fn render_chat_bubble(
             let sender_accent = avatar_color_for(display_sender, false);
 
             // Sender Avatar (only on first message of a consecutive group)
+            let mut avatar_action = None;
             if !prev_same_sender {
-                let (av_rect, _) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::hover());
+                let (av_rect, av_resp) = ui.allocate_exact_size(Vec2::new(30.0, 30.0), Sense::click());
+                if av_resp
+                    .on_hover_cursor(CursorIcon::PointingHand)
+                    .on_hover_text(format!("Xem thông tin {display_sender}"))
+                    .clicked()
+                {
+                    avatar_action = Some(BubbleAction::OpenMentionProfile {
+                        name: display_sender.to_string(),
+                    });
+                }
                 paint_user_avatar(
                     ui.painter(),
                     av_rect.center(),
@@ -5865,6 +5875,7 @@ pub(super) fn render_chat_bubble(
                     })
             })
             .inner
+            .or(avatar_action)
         })
         .inner
     }

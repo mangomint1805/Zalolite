@@ -2025,6 +2025,8 @@ pub struct ZaloGuiApp {
     forward_selected_ids: Vec<String>,
     forward_note: String,
     mention_profile_sheet: Option<MentionProfileSheet>,
+    /// uid whose full profile (cover, gender, birthday) the open sheet already requested.
+    sheet_profile_requested: String,
     /// (thread id, message id) whose reaction list is open.
     reactions_dialog: Option<(String, String)>,
     /// Selected reaction type tab in that dialog (None = all).
@@ -2518,6 +2520,7 @@ impl ZaloGuiApp {
             forward_category: None,
             forward_selected_ids: Vec::new(),
             forward_note: String::new(),
+            sheet_profile_requested: String::new(),
             mention_profile_sheet: None,
             reactions_dialog: None,
             reactions_tab: None,

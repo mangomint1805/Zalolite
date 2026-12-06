@@ -10231,8 +10231,24 @@ impl ZaloGuiApp {
 
     pub(super) fn render_mention_profile_sheet(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
         let Some(sheet) = self.mention_profile_sheet.clone() else {
+            self.sheet_profile_requested.clear();
             return;
         };
+        // Load cover, gender and birthday so the card shows info right away (like Zalo PC).
+        if !sheet.uid.is_empty() && self.sheet_profile_requested != sheet.uid {
+            self.sheet_profile_requested = sheet.uid.clone();
+            if self.feed_profile.as_ref().map_or(true, |p| p.uid != sheet.uid) {
+                self.feed_loading_profile = true;
+                if let Some(tx) = WORKER_TX.get() {
+                    let _ = tx.send(WorkerCmd::FetchSocialProfile { target_uid: sheet.uid.clone() });
+                }
+            }
+        }
+        let prof = self
+            .feed_profile
+            .as_ref()
+            .filter(|p| !sheet.uid.is_empty() && p.uid == sheet.uid)
+            .cloned();
 
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.mention_profile_sheet = None;
@@ -10288,10 +10304,50 @@ impl ZaloGuiApp {
                     .inner_margin(Margin::ZERO)
                     .show(ui, |ui| {
                         ui.set_width(card_w);
+                        let cover_url = prof
+                            .as_ref()
+                            .map(|p| p.cover_url.clone())
+                            .filter(|u| !u.is_empty() && !u.ends_with("/default"));
+                        let mut has_cover = false;
+                        if let Some(url) = cover_url {
+                            let ckey = format!("cov_{}", crate::crypto::md5_hex(&url));
+                            if !self.sticker_textures.contains_key(&ckey)
+                                && self.loading_stickers.insert(ckey.clone())
+                            {
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::FetchStickerImage {
+                                        key: ckey.clone(),
+                                        url: url.clone(),
+                                    });
+                                }
+                            }
+                            let (cr, _) = ui.allocate_exact_size(Vec2::new(card_w, 104.0), Sense::hover());
+                            let top = Rounding { nw: 16.0, ne: 16.0, sw: 0.0, se: 0.0 };
+                            if let Some(tex) = self.sticker_textures.get(&ckey) {
+                                crate::gui::mark_texture_used(&ckey);
+                                let ts = tex.size_vec2();
+                                let uv = feed_cover_uv(ts.x, ts.y, cr.width(), cr.height());
+                                egui::Image::new(tex)
+                                    .uv(uv)
+                                    .rounding(top)
+                                    .paint_at(ui, cr);
+                            } else {
+                                ui.painter().rect_filled(cr, top, pal.bg_hover);
+                            }
+                            has_cover = true;
+                        }
                         ui.vertical_centered(|ui| {
-                            ui.add_space(18.0);
+                            if has_cover {
+                                // Pull the avatar up so it overlaps the cover's bottom edge.
+                                ui.add_space(-32.0);
+                            } else {
+                                ui.add_space(18.0);
+                            }
                             let (av_rect, _) =
                                 ui.allocate_exact_size(Vec2::splat(60.0), Sense::hover());
+                            if has_cover {
+                                ui.painter().circle_filled(av_rect.center(), 31.0, pal.bg_elevated);
+                            }
                             paint_user_avatar(
                                 ui.painter(),
                                 av_rect.center(),
@@ -10326,8 +10382,67 @@ impl ZaloGuiApp {
                                     .size(12.5)
                                     .color(pal.text_secondary),
                             );
-                            ui.add_space(16.0);
+                            if let Some(bio) = prof.as_ref().map(|p| p.status.trim()).filter(|b| !b.is_empty()) {
+                                ui.add_space(6.0);
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(bio).size(12.5).italics().color(pal.text_primary),
+                                    )
+                                    .wrap(),
+                                );
+                            }
+                            ui.add_space(14.0);
                         });
+
+                        // "Thông tin cá nhân" rows, as on Zalo PC's account card.
+                        let mut info: Vec<(&str, String)> = Vec::new();
+                        if let Some(p) = prof.as_ref() {
+                            match p.gender {
+                                0 => info.push(("Giới tính", "Nam".into())),
+                                1 => info.push(("Giới tính", "Nữ".into())),
+                                _ => {}
+                            }
+                            info.push((
+                                "Ngày sinh",
+                                if p.sdob.trim().is_empty() { "Ẩn".into() } else { p.sdob.trim().to_string() },
+                            ));
+                            if !p.username.trim().is_empty() {
+                                info.push(("Username", p.username.trim().to_string()));
+                            }
+                        }
+                        if !info.is_empty() {
+                            egui::Frame::none()
+                                .inner_margin(Margin { left: 18.0, right: 18.0, top: 2.0, bottom: 12.0 })
+                                .show(ui, |ui| {
+                                    ui.set_width(card_w - 36.0);
+                                    ui.label(
+                                        RichText::new("Thông tin cá nhân")
+                                            .size(13.0)
+                                            .strong()
+                                            .color(pal.text_primary),
+                                    );
+                                    ui.add_space(6.0);
+                                    for (k, v) in &info {
+                                        ui.horizontal(|ui| {
+                                            ui.add_sized(
+                                                Vec2::new(86.0, 20.0),
+                                                egui::Label::new(
+                                                    RichText::new(*k).size(12.5).color(pal.text_secondary),
+                                                ),
+                                            );
+                                            ui.label(RichText::new(v).size(12.5).color(pal.text_primary));
+                                        });
+                                        ui.add_space(4.0);
+                                    }
+                                });
+                        } else if self.feed_loading_profile && !sheet.uid.is_empty() {
+                            ui.vertical_centered(|ui| {
+                                ui.label(
+                                    RichText::new("Đang tải thông tin…").size(12.0).color(pal.text_muted),
+                                );
+                                ui.add_space(10.0);
+                            });
+                        }
 
                         let mut draw_row = |label: &str| -> bool {
                             let (r, resp) =

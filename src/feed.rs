@@ -349,7 +349,7 @@ impl SocialUserProfile {
             })
             .map(normalize_social_media_url)
             .unwrap_or_default();
-        let gender = obj.get("gender").and_then(Value::as_i64).unwrap_or(0) as i32;
+        let gender = obj.get("gender").and_then(Value::as_i64).unwrap_or(-1) as i32;
         let sdob = obj
             .get("sdob")
             .or_else(|| obj.get("dob"))
