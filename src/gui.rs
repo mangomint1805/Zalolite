@@ -1999,6 +1999,8 @@ pub struct ZaloGuiApp {
     dismissed_mention_suggest_for: String,
     /// `@name` tags picked in the composer as (name, uid); sent as real Zalo mentions.
     composer_mention_picks: Vec<(String, String)>,
+    /// Read receipts: thread id -> uid -> newest message id that user has seen.
+    seen_points: HashMap<String, HashMap<String, String>>,
     composer_focus_pending: bool,
     /// Composer attachment queue (paste, drop, pickers, screenshots), capped at
     /// [`attachments::MAX_PENDING_ATTACHMENTS`].
@@ -2432,6 +2434,7 @@ impl ZaloGuiApp {
             composer_mention_selected: 0,
             dismissed_mention_suggest_for: String::new(),
             composer_mention_picks: Vec::new(),
+            seen_points: HashMap::new(),
             composer_focus_pending: false,
             pending_attachments: Vec::new(),
             unread_counts: HashMap::new(),
@@ -4988,9 +4991,36 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::SeenEventsReceived(evs) => {
                     for ev in evs {
+                        if ev.uid == self.user_uin || ev.uid.is_empty() {
+                            continue;
+                        }
                         if let Some(t) = self.threads.iter_mut().find(|t| t.id == ev.thread_id) {
+                            let seen_ts = match ev.msg_id.as_deref() {
+                                Some(mid) => {
+                                    // Keep only a user's newest point; receipts can arrive out of order.
+                                    let points = self.seen_points.entry(ev.thread_id.clone()).or_default();
+                                    let pos_of = |id: &str| t.messages.iter().position(|m| m.id == id);
+                                    let newer = match points.get(&ev.uid) {
+                                        Some(old) => match (pos_of(old), pos_of(mid)) {
+                                            (Some(a), Some(b)) => b >= a,
+                                            (None, _) => true,
+                                            (Some(_), None) => mid.parse::<u64>().ok() > old.parse::<u64>().ok(),
+                                        },
+                                        None => true,
+                                    };
+                                    if newer {
+                                        points.insert(ev.uid.clone(), mid.to_string());
+                                    }
+                                    t.messages.iter().find(|m| m.id == mid).map(|m| crate::clock::normalize_ts_ms(m.ts) / 1000)
+                                }
+                                None => None,
+                            };
+                            if ev.msg_id.is_some() && seen_ts.is_none() {
+                                continue;
+                            }
+                            let seen_ts = seen_ts.unwrap_or(ev.seen_ts);
                             for m in t.messages.iter_mut().filter(|m| m.is_outgoing) {
-                                if ev.seen_ts == 0 || m.ts <= ev.seen_ts * 1000 + 5000 {
+                                if seen_ts == 0 || m.ts <= seen_ts * 1000 + 5000 {
                                     m.delivery = crate::message_model::DeliveryState::Read;
                                 }
                             }

@@ -220,6 +220,45 @@ pub(crate) fn replace_active_mention_in_text(
     Some((new_text, new_cursor_char))
 }
 
+/// Zalo-style read receipts: a right-aligned row of small avatars under the newest message
+/// each person has read (max 5, then "+N"); hovering names them.
+fn render_seen_avatars(
+    ui: &mut egui::Ui,
+    viewers: &[&String],
+    who: impl Fn(&str) -> (String, Option<String>),
+    textures: &HashMap<String, egui::TextureHandle>,
+    loading: &mut HashSet<String>,
+) {
+    const R: f32 = 8.0;
+    const MAX: usize = 5;
+    let shown = viewers.len().min(MAX);
+    let extra = viewers.len() - shown;
+    let names: Vec<String> = viewers.iter().map(|u| who(u).0).collect();
+    ui.add_space(2.0);
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.add_space(4.0);
+        ui.spacing_mut().item_spacing.x = 2.0;
+        if extra > 0 {
+            ui.label(egui::RichText::new(format!("+{extra}")).size(10.5).weak());
+        }
+        for uid in viewers.iter().take(shown).rev() {
+            let (name, ava) = who(uid);
+            let (rect, resp) = ui.allocate_exact_size(Vec2::splat(R * 2.0), Sense::hover());
+            super::theme::paint_user_avatar(
+                ui.painter(),
+                rect.center(),
+                R,
+                &name,
+                false,
+                ava.as_deref(),
+                textures,
+                loading,
+            );
+            resp.on_hover_text(format!("Đã xem: {}", names.join(", ")));
+        }
+    });
+}
+
 /// The active `@mention` query ending at `cursor_char`, or empty when there is none.
 pub(crate) fn mention_query_at_cursor(text: &str, cursor_char: usize) -> String {
     let b = text.char_indices().nth(cursor_char).map(|(i, _)| i).unwrap_or(text.len());
@@ -7447,6 +7486,16 @@ impl ZaloGuiApp {
                                             let album_runs = album_run_lengths(&visible_msgs);
                                             super::messages::set_quote_photo_lookup(&thread.id, &thread.messages);
                                             super::messages::set_my_uin(&self.user_uin);
+                                            // Read receipts: message id -> users whose newest read point it is.
+                                            let mut seen_by_msg: HashMap<String, Vec<String>> = HashMap::new();
+                                            if let Some(points) = self.seen_points.get(&thread.id) {
+                                                for (uid, mid) in points {
+                                                    seen_by_msg.entry(mid.clone()).or_default().push(uid.clone());
+                                                }
+                                                for v in seen_by_msg.values_mut() {
+                                                    v.sort();
+                                                }
+                                            }
                                             // Each poll's card sits under its newest visible event
                                             // (Zalo Web `getLastMessagePoll`); index -> (poll id, question, ts).
                                             let mut poll_card_at: HashMap<usize, (String, String, i64)> =
@@ -7626,6 +7675,30 @@ impl ZaloGuiApp {
                                                         },
                                                     ) {
                                                         pending_action = Some((idx, action));
+                                                    }
+                                                    let viewers: Vec<&String> = visible_indices[pos..pos + run_len]
+                                                        .iter()
+                                                        .filter_map(|&i| seen_by_msg.get(&thread.messages[i].id))
+                                                        .flatten()
+                                                        .filter(|uid| s_id.as_deref() != Some(uid.as_str()))
+                                                        .collect();
+                                                    if !viewers.is_empty() {
+                                                        render_seen_avatars(
+                                                            ui,
+                                                            &viewers,
+                                                            |uid| {
+                                                                if is_group {
+                                                                    (
+                                                                        member_name_by_uid.get(uid).cloned().unwrap_or_else(|| uid.to_string()),
+                                                                        member_avatar_by_key.get(uid).cloned(),
+                                                                    )
+                                                                } else {
+                                                                    (thread_name.clone(), thread_avatar.clone())
+                                                                }
+                                                            },
+                                                            &self.sticker_textures,
+                                                            &mut self.loading_stickers,
+                                                        );
                                                     }
                                                     let has_badge = !msg.reactions.is_empty() || !msg.reaction_summaries.is_empty();
                                                     let is_card = msg.link_src.is_some()

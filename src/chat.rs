@@ -11027,6 +11027,50 @@ pub struct SeenEvent {
     pub thread_id: String,
     pub uid: String,
     pub seen_ts: i64,
+    /// Newest message this user has read, when the server says (`seens` / `groupSeens`).
+    pub msg_id: Option<String>,
+}
+
+fn json_id(v: Option<&Value>) -> Option<String> {
+    v.and_then(|v| {
+        v.as_str()
+            .map(str::to_owned)
+            .or_else(|| v.as_i64().map(|n| n.to_string()))
+    })
+    .filter(|s| !s.is_empty() && s != "0")
+}
+
+/// Read receipts pushed as WS cmd 502 (`seens`: `{idTo, msgId}`, 1-1) and cmd 522
+/// (`groupSeens`: `{groupId, msgId, seenUids}`). Shapes match the open-source zca-js listener.
+pub fn extract_seen_receipts(data_node: &Value) -> Vec<SeenEvent> {
+    let mut out = Vec::new();
+    if let Some(arr) = data_node.get("seens").and_then(Value::as_array) {
+        for e in arr {
+            let (Some(uid), Some(mid)) = (json_id(e.get("idTo")), json_id(e.get("msgId"))) else {
+                continue;
+            };
+            out.push(SeenEvent { thread_id: uid.clone(), uid, seen_ts: 0, msg_id: Some(mid) });
+        }
+    }
+    if let Some(arr) = data_node.get("groupSeens").and_then(Value::as_array) {
+        for e in arr {
+            let (Some(gid), Some(mid)) = (json_id(e.get("groupId")), json_id(e.get("msgId"))) else {
+                continue;
+            };
+            let thread_id = if gid.starts_with('g') { gid } else { format!("g{gid}") };
+            for u in e.get("seenUids").and_then(Value::as_array).into_iter().flatten() {
+                if let Some(uid) = json_id(Some(u)) {
+                    out.push(SeenEvent {
+                        thread_id: thread_id.clone(),
+                        uid,
+                        seen_ts: 0,
+                        msg_id: Some(mid.clone()),
+                    });
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Parse `act_type: "typing"` and `act_type: "seen"` controls from WebSocket `ev.payload` or `lp_control`.
@@ -11167,10 +11211,12 @@ pub fn extract_typing_and_seen_controls(data_node: &Value) -> (Vec<TypingEvent>,
                 thread_id,
                 uid: from_uid,
                 seen_ts,
+                msg_id: json_id(d.get("msgId")),
             });
         }
     }
 
+    seen_events.extend(extract_seen_receipts(data_node));
     (typing_events, seen_events)
 }
 
