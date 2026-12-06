@@ -17,7 +17,11 @@ fn linux_prefers_portable_binary() {
 
 #[test]
 fn linux_portable_must_be_elf() {
+    use sha2::{Digest, Sha256};
     let name = "zalolite-1.0.15-portable-linux-x86_64";
-    assert!(verify_asset_integrity(name, b"\x7fELF\x02\x01", None).is_ok());
-    assert!(verify_asset_integrity(name, b"MZ\x90\x00", None).is_err());
+    let sha = |b: &[u8]| format!("{:x}", Sha256::digest(b));
+    let elf = b"\x7fELF\x02\x01";
+    let pe = b"MZ\x90\x00";
+    assert!(verify_asset_integrity(name, elf, Some(&sha(elf))).is_ok());
+    assert!(verify_asset_integrity(name, pe, Some(&sha(pe))).is_err());
 }

@@ -119,16 +119,33 @@ async fn invalid_transfers_preserve_existing_destination_and_unrelated_file() {
     fs::write(&destination, b"old executable").unwrap();
     fs::write(&unrelated, b"user data").unwrap();
     let body = b"release";
+    let valid_checksum = format!("{:x}", Sha256::digest(body));
     let cases = [
         (
             response(body, body.len(), "200 OK"),
             Some("0".repeat(64)),
             None,
         ),
-        (response(body, body.len() + 10, "200 OK"), None, None),
-        (response(body, body.len(), "500 Server Error"), None, None),
-        (response(body, 1000, "200 OK"), None, None),
-        (response(body, body.len(), "200 OK"), None, Some(9)),
+        (
+            response(body, body.len() + 10, "200 OK"),
+            Some(valid_checksum.clone()),
+            None,
+        ),
+        (
+            response(body, body.len(), "500 Server Error"),
+            Some(valid_checksum.clone()),
+            None,
+        ),
+        (
+            response(body, 1000, "200 OK"),
+            Some(valid_checksum.clone()),
+            None,
+        ),
+        (
+            response(body, body.len(), "200 OK"),
+            Some(valid_checksum),
+            Some(9),
+        ),
     ];
     for (response, checksum, size) in cases {
         let url = serve(response, Duration::ZERO);
@@ -149,16 +166,26 @@ async fn invalid_transfers_preserve_existing_destination_and_unrelated_file() {
 async fn streaming_limit_rejects_body_without_content_length() {
     let mut raw = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
     raw.extend_from_slice(&[b'x'; 65]);
+    let checksum = format!("{:x}", Sha256::digest(&[b'x'; 65]));
     let url = serve(raw, Duration::ZERO);
-    assert!(fetch(&url, None, None, limits()).await.is_err());
+    assert!(fetch(&url, Some(&checksum), None, limits()).await.is_err());
 }
 
 #[tokio::test]
 async fn transfer_stops_at_configured_deadline() {
+    let checksum = format!("{:x}", Sha256::digest(b"x"));
     let url = serve(response(b"x", 1, "200 OK"), Duration::from_millis(200));
     let mut bounded = limits();
     bounded.timeout = Duration::from_millis(30);
-    assert!(fetch(&url, None, None, bounded).await.is_err());
+    assert!(fetch(&url, Some(&checksum), None, bounded).await.is_err());
+}
+
+#[tokio::test]
+async fn missing_checksum_is_rejected_before_connecting() {
+    assert!(fetch("http://127.0.0.1:1", None, None, limits())
+        .await
+        .unwrap_err()
+        .contains("SHA-256"));
 }
 
 #[tokio::test]
@@ -297,20 +324,23 @@ fn symlink_destination_never_changes_user_selected_file() {
 
 #[tokio::test]
 async fn minimum_size_rejects_empty_artifacts() {
+    let checksum = format!("{:x}", Sha256::digest(b""));
     let url = serve(response(b"", 0, "200 OK"), Duration::ZERO);
-    assert!(fetch(&url, None, None, limits()).await.is_err());
+    assert!(fetch(&url, Some(&checksum), None, limits()).await.is_err());
 }
 
 #[tokio::test]
 async fn executable_signature_is_checked_before_installation() {
-    let url = serve(response(b"not a PE", 8, "200 OK"), Duration::ZERO);
+    let payload = b"not a PE";
+    let checksum = format!("{:x}", Sha256::digest(payload));
+    let url = serve(response(payload, payload.len(), "200 OK"), Duration::ZERO);
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
     assert!(download_release(
         &client,
         &DownloadRequest {
             url: &url,
             asset_name: "release.exe",
-            expected_sha256: None,
+            expected_sha256: Some(&checksum),
             expected_size: None,
             limits: limits(),
         },
@@ -407,4 +437,64 @@ fn deferred_portable_unwind_restores_original() {
     assert!(panic.is_err());
     assert_eq!(fs::read(&destination).unwrap(), b"old executable");
     assert_eq!(fs::read_dir(&sandbox.0).unwrap().count(), 1);
+}
+
+// POSIX paths are not absolute on Windows.
+#[cfg(unix)]
+#[test]
+fn portable_target_is_appimage_when_running_from_its_mount() {
+    let target = zalo_rust::updater::portable_install_path(
+        PathBuf::from("/tmp/.mount_ctdozlAbc/usr/bin/ctdozlite"),
+        Some("/home/u/.local/bin/ctdozlite".into()),
+        Some("/tmp/.mount_ctdozlAbc".into()),
+    );
+    assert_eq!(target, PathBuf::from("/home/u/.local/bin/ctdozlite"));
+}
+
+#[cfg(unix)]
+#[test]
+fn portable_target_ignores_appimage_inherited_from_another_process() {
+    let exe = PathBuf::from("/home/u/.local/bin/ctdozlite");
+    let target = zalo_rust::updater::portable_install_path(
+        exe.clone(),
+        Some("/home/u/Apps/Other.AppImage".into()),
+        Some("/tmp/.mount_OtherXyz".into()),
+    );
+    assert_eq!(target, exe);
+}
+
+#[cfg(unix)]
+#[test]
+fn portable_target_ignores_appimage_without_appdir() {
+    let exe = PathBuf::from("/opt/ctdozlite/ctdozlite");
+    let target = zalo_rust::updater::portable_install_path(
+        exe.clone(),
+        Some("/home/u/Other.AppImage".into()),
+        None,
+    );
+    assert_eq!(target, exe);
+}
+
+#[cfg(unix)]
+#[test]
+fn portable_target_rejects_empty_appdir() {
+    let exe = PathBuf::from("/opt/ctdozlite/ctdozlite");
+    let target = zalo_rust::updater::portable_install_path(
+        exe.clone(),
+        Some("/home/u/Other.AppImage".into()),
+        Some("".into()),
+    );
+    assert_eq!(target, exe);
+}
+
+#[cfg(unix)]
+#[test]
+fn portable_target_rejects_root_appdir() {
+    let exe = PathBuf::from("/opt/ctdozlite/ctdozlite");
+    let target = zalo_rust::updater::portable_install_path(
+        exe.clone(),
+        Some("/home/u/Other.AppImage".into()),
+        Some("/".into()),
+    );
+    assert_eq!(target, exe);
 }

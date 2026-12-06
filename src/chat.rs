@@ -53,6 +53,8 @@ pub struct OaRichCard {
     pub items: Vec<OaCardItem>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub buttons: Vec<OaCardButton>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zinstant_html_url: Option<String>,
 }
 
 impl OaRichCard {
@@ -67,7 +69,64 @@ impl OaRichCard {
             .description
             .as_deref()
             .is_some_and(|s| !s.trim().is_empty());
-        !has_banner && !has_title && !has_desc && self.items.is_empty() && self.buttons.is_empty()
+        !has_banner
+            && !has_title
+            && !has_desc
+            && self.items.is_empty()
+            && self.buttons.is_empty()
+            && self
+                .zinstant_html_url
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty())
+    }
+
+    /// Relative completeness score used to prefer hydrated/richer cards over bare summaries.
+    pub fn richness(&self) -> u8 {
+        let mut score = 0u8;
+        if self
+            .banner_thumb
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            score += 4;
+        }
+        if self.title.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            score += 2;
+        }
+        if !self.buttons.is_empty() {
+            score += 2;
+        }
+        if !self.items.is_empty() {
+            score += 2;
+        }
+        if self.url.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+            score += 1;
+        }
+        if self
+            .description
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            score += 1;
+        }
+        if self
+            .zinstant_html_url
+            .as_deref()
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            score += 1;
+        }
+        score
+    }
+
+    /// True when the card carries an allowed ZInstant PC HTML URL and lacks banner/buttons/items.
+    pub fn needs_zinstant_hydrate(&self) -> bool {
+        self.zinstant_html_url
+            .as_deref()
+            .is_some_and(is_allowed_zinstant_url)
+            && self.banner_thumb.is_none()
+            && self.items.is_empty()
+            && self.buttons.is_empty()
     }
 }
 
@@ -248,6 +307,8 @@ pub struct ChatMessage {
     pub reply_to_sender: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reply_to_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to_thumb: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -279,6 +340,8 @@ pub struct ChatMessage {
     pub link_desc: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_thumb: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo_original_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link_src: Option<String>,
     /// Rich card payload for OA (`chat.list.action`), ZInstant/MiniApp (`chat.webcontent`), ECard, or banner notices.
@@ -344,7 +407,11 @@ impl ChatMessage {
         if gained_media_group {
             self.media_group = incoming.media_group.clone();
         }
-        let gained_oa_card = self.oa_card.is_none() && incoming.oa_card.is_some();
+        let cur_oa_richness = self.oa_card.as_ref().map_or(0, OaRichCard::richness);
+        let gained_oa_card = incoming
+            .oa_card
+            .as_ref()
+            .is_some_and(|c| c.richness() > cur_oa_richness);
         if gained_oa_card {
             self.oa_card = incoming.oa_card.clone();
         }
@@ -372,10 +439,39 @@ impl ChatMessage {
     /// `"banner"` card for cached OA notifications that carry `link_thumb` + `link_title`/`link_desc`
     /// without a `link_url`. Returns `None` for empty cards or legacy call bubbles.
     pub fn effective_oa_card(&self) -> Option<OaRichCard> {
-        if let Some(card) = &self.oa_card {
-            if !card.is_empty() {
-                return Some(card.clone());
+        let mut best: Option<OaRichCard> = self.oa_card.clone().filter(|c| !c.is_empty());
+        let needs_wire_upgrade = best.as_ref().is_none_or(|c| {
+            c.banner_thumb.is_none()
+                && c.zinstant_html_url.is_none()
+                && c.items.is_empty()
+                && c.buttons.is_empty()
+        });
+        if needs_wire_upgrade
+            && (best.is_some()
+                || matches!(
+                    self.kind,
+                    crate::message_model::MessageKind::WebContent
+                        | crate::message_model::MessageKind::Action
+                ))
+        {
+            if let Some(content_val) = self.wire_ref.fields.get("content") {
+                let mt = self
+                    .wire_ref
+                    .original_type
+                    .as_ref()
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("chat.webcontent");
+                if let Some(extracted) = extract_oa_rich_card(mt, Some(content_val)) {
+                    let cur = best.as_ref().map_or(0, OaRichCard::richness);
+                    if extracted.richness() > cur {
+                        best = Some(extracted);
+                    }
+                }
             }
+        }
+        if let Some(card) = best {
+            return Some(card);
         }
         if matches!(
             self.kind,
@@ -431,6 +527,7 @@ impl ChatMessage {
                 .map(str::to_string),
             items: Vec::new(),
             buttons: Vec::new(),
+            zinstant_html_url: None,
         })
     }
 
@@ -890,6 +987,7 @@ pub fn apply_vanish_expiry(msg: &mut ChatMessage) -> bool {
     msg.link_title = None;
     msg.link_desc = None;
     msg.link_thumb = None;
+    msg.photo_original_url = None;
     msg.link_src = None;
     msg.sticker_id = None;
     msg.sticker_cate_id = None;
@@ -961,6 +1059,8 @@ pub struct SidebarPresentation {
     pub muted: bool,
     pub hidden: bool,
     pub contact_name: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub is_oa: Option<bool>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1184,17 +1284,18 @@ pub fn sidebar_sender_id(message: &ChatMessage) -> Option<String> {
     (!id.is_empty() && id != "0" && id.bytes().all(|b| b.is_ascii_digit())).then_some(id)
 }
 
-/// Return `true` if a thread name is empty or a generic placeholder (`"Người dùng ..."`, `"Nhóm ..."`).
+/// Return `true` if a thread name is empty or a generic placeholder (`"Người dùng ..."`, `"Nhóm ..."`, `"Hội thoại ..."`).
 pub fn is_generic_thread_name(name: &str) -> bool {
     let t = name.trim();
     t.is_empty()
         || t.starts_with("Người dùng ")
         || t.starts_with("Nhóm ")
+        || t.starts_with("Hội thoại ")
         || t.chars().all(|c| c.is_ascii_digit())
 }
 
 /// Return `true` if `name` is empty or a generated placeholder for `thread_id`
-/// (`"Người dùng {id}"`, `"Nhóm {id}"`, or bare `{id}`), while preserving genuine
+/// (`"Người dùng {id}"`, `"Nhóm {id}"`, `"Hội thoại {id}"`, or bare `{id}`), while preserving genuine
 /// contact/group aliases like `"123"` or `"Nhóm học"` (#126).
 pub fn is_placeholder_thread_name(name: &str, thread_id: &str) -> bool {
     let t = name.trim();
@@ -1209,15 +1310,29 @@ pub fn is_placeholder_thread_name(name: &str, thread_id: &str) -> bool {
     if !tid.is_empty() && (t == tid || (!clean_tid.is_empty() && t == clean_tid)) {
         return true;
     }
-    if let Some(rest) = t.strip_prefix("Người dùng ").map(str::trim) {
-        return rest.is_empty()
-            || (!tid.is_empty() && (rest == tid || rest == clean_tid))
-            || rest.chars().all(|c| c.is_ascii_digit());
+    for prefix in ["Người dùng ", "Nhóm "] {
+        if let Some(rest) = t.strip_prefix(prefix).map(str::trim) {
+            return rest.is_empty()
+                || (!tid.is_empty() && (rest == tid || rest == clean_tid))
+                || rest.chars().all(|c| c.is_ascii_digit());
+        }
     }
-    if let Some(rest) = t.strip_prefix("Nhóm ").map(str::trim) {
+    if let Some(rest) = t.strip_prefix("Hội thoại ").map(str::trim) {
+        let looks_like_id_code = (6..=20).contains(&rest.len())
+            && rest
+                .bytes()
+                .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit());
         return rest.is_empty()
-            || (!tid.is_empty() && (rest == tid || rest == clean_tid))
-            || rest.chars().all(|c| c.is_ascii_digit());
+            || rest.chars().all(|c| c.is_ascii_digit())
+            || looks_like_id_code
+            || (!tid.is_empty()
+                && (tid.eq_ignore_ascii_case(rest)
+                    || tid
+                        .to_ascii_lowercase()
+                        .starts_with(&rest.to_ascii_lowercase())
+                    || clean_tid
+                        .to_ascii_lowercase()
+                        .starts_with(&rest.to_ascii_lowercase())));
     }
     false
 }
@@ -1546,6 +1661,7 @@ pub(crate) fn apply_recall_merge(existing: &mut ChatMessage, incoming_text: &str
         existing.kind = crate::message_model::MessageKind::Text;
         existing.link_url = None;
         existing.link_thumb = None;
+        existing.photo_original_url = None;
         existing.link_title = None;
         existing.link_desc = None;
         existing.link_src = None;
@@ -1669,6 +1785,9 @@ pub fn merge_thread_into(
     target.presentation.pinned = target.presentation.pinned || incoming.presentation.pinned;
     target.presentation.muted = target.presentation.muted || incoming.presentation.muted;
     target.presentation.hidden = target.presentation.hidden || incoming.presentation.hidden;
+    if target.presentation.is_oa != Some(true) && incoming.presentation.is_oa.is_some() {
+        target.presentation.is_oa = incoming.presentation.is_oa;
+    }
     target.unread.merge_metadata(&incoming.unread);
     if let Some(ref point) = incoming.unread.last_seen_id {
         target.unread.advance_seen(point);
@@ -2123,6 +2242,21 @@ pub async fn get_friends(s: &Session) -> Result<Vec<Thread>> {
     Ok(threads)
 }
 
+/// Detect Official Account / System account status from Zalo wire profile (`type >= 1` or object `oaInfo`).
+pub fn profile_is_oa(v: &Value) -> Option<bool> {
+    if let Some(ty) = v.get("type").and_then(|val| match val {
+        Value::Number(n) => n.as_i64(),
+        Value::String(s) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    }) {
+        return Some(ty >= 1);
+    }
+    if v.get("oaInfo").is_some_and(Value::is_object) {
+        return Some(true);
+    }
+    None
+}
+
 fn parse_thread(v: &Value) -> Option<Thread> {
     let id = pick_str(
         v,
@@ -2140,6 +2274,7 @@ fn parse_thread(v: &Value) -> Option<Thread> {
     let name = picked_name.unwrap_or_else(|| id.clone());
     let avatar = pick_str(v, &["avatar", "avt", "profile_avatar"]);
     let is_group = is_group_flag(v);
+    let is_oa = if !is_group { profile_is_oa(v) } else { None };
     let time = v
         .get("lastActionTime")
         .and_then(|val| match val {
@@ -2153,6 +2288,7 @@ fn parse_thread(v: &Value) -> Option<Thread> {
     Some(Thread {
         presentation: SidebarPresentation {
             contact_name,
+            is_oa,
             ..Default::default()
         },
         unread: Default::default(),
@@ -2565,16 +2701,53 @@ pub fn format_file_size(bytes: u64) -> String {
     }
 }
 
-fn md5_hex_bytes(bytes: &[u8]) -> String {
+/// Compute the lowercase hex MD5 checksum of a file on disk by streaming in 64 KiB chunks.
+pub fn md5_hex_file(path: &std::path::Path) -> std::io::Result<String> {
     use md5::{Digest, Md5};
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path)?;
     let mut h = Md5::new();
-    h.update(bytes);
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
     let out = h.finalize();
-    out.iter().fold(String::with_capacity(32), |mut acc, b| {
+    Ok(out.iter().fold(String::with_capacity(32), |mut acc, b| {
         use std::fmt::Write;
         let _ = write!(acc, "{b:02x}");
         acc
-    })
+    }))
+}
+
+/// Read up to `max_len` bytes from `file` into `buf`, looping across short reads until
+/// either `max_len` bytes are collected or EOF is reached.
+pub fn read_file_chunk(
+    file: &mut std::fs::File,
+    buf: &mut Vec<u8>,
+    max_len: usize,
+) -> std::io::Result<usize> {
+    use std::io::Read;
+
+    buf.clear();
+    if buf.capacity() < max_len {
+        buf.reserve(max_len - buf.capacity());
+    }
+    buf.resize(max_len, 0);
+    let mut total = 0usize;
+    while total < max_len {
+        let n = file.read(&mut buf[total..])?;
+        if n == 0 {
+            break;
+        }
+        total += n;
+    }
+    buf.truncate(total);
+    Ok(total)
 }
 
 /// How long `send_attachment` waits for the `file_done` control event of an async file upload.
@@ -2917,8 +3090,55 @@ pub(crate) fn probe_mp4_metadata(bytes: &[u8]) -> Option<(u64, u32, u32)> {
     }
 }
 
-fn probe_video_metadata(path: &std::path::Path, bytes: &[u8]) -> (u64, u32, u32) {
-    if let Some((dur, w, h)) = probe_mp4_metadata(bytes) {
+/// Scan top-level MP4 boxes on disk without reading huge `mdat` payloads into RAM,
+/// loading only the `moov` box (bounded at 8 MiB) for metadata parsing.
+fn probe_mp4_metadata_from_file(path: &std::path::Path) -> Option<(u64, u32, u32)> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    const MAX_MOOV_BYTES: u64 = 8 * 1024 * 1024;
+    let mut file = std::fs::File::open(path).ok()?;
+    let file_len = file.metadata().ok()?.len();
+    let mut pos = 0u64;
+    let mut header = [0u8; 8];
+    let mut ext_hdr = [0u8; 8];
+
+    while pos.saturating_add(8) <= file_len {
+        file.seek(SeekFrom::Start(pos)).ok()?;
+        file.read_exact(&mut header).ok()?;
+        let size32 = u32::from_be_bytes([header[0], header[1], header[2], header[3]]);
+        let fourcc = [header[4], header[5], header[6], header[7]];
+        let (hdr_len, total_len) = if size32 == 1 {
+            if pos.saturating_add(16) > file_len {
+                break;
+            }
+            file.read_exact(&mut ext_hdr).ok()?;
+            (16u64, u64::from_be_bytes(ext_hdr))
+        } else if size32 == 0 {
+            (8u64, file_len.saturating_sub(pos))
+        } else {
+            (8u64, size32 as u64)
+        };
+        if total_len < hdr_len {
+            break;
+        }
+        let end = pos.saturating_add(total_len).min(file_len);
+        let box_len = end.saturating_sub(pos);
+        if &fourcc == b"moov" && box_len <= MAX_MOOV_BYTES {
+            file.seek(SeekFrom::Start(pos)).ok()?;
+            let mut moov_buf = vec![0u8; box_len as usize];
+            file.read_exact(&mut moov_buf).ok()?;
+            return probe_mp4_metadata(&moov_buf);
+        }
+        if end <= pos {
+            break;
+        }
+        pos = end;
+    }
+    None
+}
+
+fn probe_video_metadata(path: &std::path::Path) -> (u64, u32, u32) {
+    if let Some((dur, w, h)) = probe_mp4_metadata_from_file(path) {
         return (
             dur,
             if w > 0 { w } else { 1280 },
@@ -3141,8 +3361,9 @@ pub async fn send_attachment_in_layout(
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
-    let file_bytes = std::fs::read(file_path)?;
-    if file_bytes.is_empty() {
+    let mut upload_file = std::fs::File::open(file_path)?;
+    let total_size = upload_file.metadata()?.len();
+    if total_size == 0 {
         anyhow::bail!("Tập tin rỗng (0 byte)");
     }
     let file_name = file_path
@@ -3176,15 +3397,12 @@ pub async fn send_attachment_in_layout(
         to_id
     };
     let client_id = next_client_message_id();
-    let total_size = file_bytes.len() as u64;
-    let chunk_size: usize = 1_048_576; // 1 MiB chunks
-    let total_chunks = file_bytes.len().div_ceil(chunk_size).max(1);
+    let chunk_size: usize = 1_048_576;
+    let total_chunks = total_size.div_ceil(chunk_size as u64).max(1);
     let target_type = if is_group { 11 } else { 2 };
 
     if is_image {
-        let (width, height) = image::load_from_memory(&file_bytes)
-            .map(|img| (img.width(), img.height()))
-            .unwrap_or((800, 600));
+        let (width, height) = image::image_dimensions(file_path).unwrap_or((800, 600));
         let mime = match ext.as_str() {
             "png" => "image/png",
             "webp" => "image/webp",
@@ -3199,8 +3417,12 @@ pub async fn send_attachment_in_layout(
         };
 
         let mut last_up_dec = Value::Null;
-        for (idx, chunk) in file_bytes.chunks(chunk_size).enumerate() {
-            let chunk_id = idx + 1;
+        let mut chunk_buf = Vec::new();
+        for chunk_id in 1..=total_chunks {
+            let read_len = read_file_chunk(&mut upload_file, &mut chunk_buf, chunk_size)?;
+            if read_len == 0 {
+                break;
+            }
             let mut m = serde_json::Map::new();
             m.insert("totalChunk".into(), json!(total_chunks));
             m.insert("fileName".into(), json!(file_name));
@@ -3221,7 +3443,7 @@ pub async fn send_attachment_in_layout(
                 s.common_params()
             );
             let up_raw = s
-                .post_multipart(&url, "chunkContent", &file_name, mime, chunk)
+                .post_multipart(&url, "chunkContent", &file_name, mime, &chunk_buf)
                 .await?;
             last_up_dec = s.maybe_decrypt(up_raw, s.session_key_bytes()).await;
         }
@@ -3318,8 +3540,9 @@ pub async fn send_attachment_in_layout(
                 "{file_host}{single_ep}?{}&params={params}&type={target_type}",
                 s.common_params()
             );
+            let fallback_bytes = std::fs::read(file_path)?;
             let r = s
-                .post_multipart(&url, "fileContent", &file_name, mime, &file_bytes)
+                .post_multipart(&url, "fileContent", &file_name, mime, &fallback_bytes)
                 .await?;
             s.maybe_decrypt(r, s.session_key_bytes()).await
         };
@@ -3352,9 +3575,9 @@ pub async fn send_attachment_in_layout(
         // renders the sent photo immediately without an extra network round-trip.
         let cache_key = format!("thumb_{}", crate::crypto::md5_hex(&final_thumb));
         // Best effort: a failed cache write only costs one thumbnail re-download.
-        let _ = std::fs::write(
+        let _ = std::fs::copy(
+            file_path,
             crate::account_manager::ensure_media_cache_dir().join(format!("{cache_key}.png")),
-            &file_bytes,
         );
 
         let msg_id = send_resp
@@ -3423,7 +3646,7 @@ pub async fn send_attachment_in_layout(
         "txt" | "md" | "log" => "text/plain",
         _ => "application/octet-stream",
     };
-    let checksum = md5_hex_bytes(&file_bytes);
+    let checksum = md5_hex_file(file_path)?;
     let upload_ep = if is_group {
         "/api/group/asyncfile/upload"
     } else {
@@ -3431,8 +3654,12 @@ pub async fn send_attachment_in_layout(
     };
 
     let mut last_up_dec = Value::Null;
-    for (idx, chunk) in file_bytes.chunks(chunk_size).enumerate() {
-        let chunk_id = idx + 1;
+    let mut chunk_buf = Vec::new();
+    for chunk_id in 1..=total_chunks {
+        let read_len = read_file_chunk(&mut upload_file, &mut chunk_buf, chunk_size)?;
+        if read_len == 0 {
+            break;
+        }
         let mut m = serde_json::Map::new();
         m.insert("totalChunk".into(), json!(total_chunks));
         m.insert("fileName".into(), json!(file_name));
@@ -3452,7 +3679,7 @@ pub async fn send_attachment_in_layout(
             s.common_params()
         );
         let up_raw = s
-            .post_multipart(&url, "chunkContent", &file_name, mime, chunk)
+            .post_multipart(&url, "chunkContent", &file_name, mime, &chunk_buf)
             .await
             .map_err(|e| anyhow::anyhow!("tải lên phần {chunk_id}/{total_chunks} thất bại: {e}"))?;
         last_up_dec = s.maybe_decrypt(up_raw, s.session_key_bytes()).await;
@@ -3487,7 +3714,7 @@ pub async fn send_attachment_in_layout(
     }
 
     if is_video && !file_url.is_empty() {
-        let (duration_ms, vid_w, vid_h) = probe_video_metadata(file_path, &file_bytes);
+        let (duration_ms, vid_w, vid_h) = probe_video_metadata(file_path);
         let thumb_url = match generate_video_thumbnail_jpeg(file_path, vid_w, vid_h) {
             Some(jpeg) => upload_video_thumbnail(
                 s,
@@ -5899,6 +6126,9 @@ fn merge_reply_metadata(existing: &mut ChatMessage, incoming: &ChatMessage) {
     if existing.reply_to_sender.is_none() && incoming.reply_to_sender.is_some() {
         existing.reply_to_sender = incoming.reply_to_sender.clone();
     }
+    if existing.reply_to_thumb.is_none() && incoming.reply_to_thumb.is_some() {
+        existing.reply_to_thumb = incoming.reply_to_thumb.clone();
+    }
     if is_missing_or_raw_quote_text(existing.reply_to_text.as_deref())
         && !is_missing_or_raw_quote_text(incoming.reply_to_text.as_deref())
     {
@@ -7328,7 +7558,8 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
                     && (t.name.is_empty()
                         || is_placeholder_thread_name(&t.name, &t.id)
                         || is_generic_thread_name(&t.name)))
-                    || t.avatar.as_deref().unwrap_or("").is_empty())
+                    || t.avatar.as_deref().unwrap_or("").is_empty()
+                    || t.presentation.is_oa.is_none())
         })
         .map(|t| t.id.clone())
         .collect();
@@ -7338,6 +7569,9 @@ pub async fn resolve_thread_names(s: &Session, threads: &mut [Thread]) {
             if let Ok(profiles) = get_mini_profiles(s, chunk).await {
                 for t in threads.iter_mut() {
                     if let Some(p) = profiles.get(&t.id) {
+                        if let Some(oa) = profile_is_oa(p) {
+                            t.presentation.is_oa = Some(oa);
+                        }
                         if !t.presentation.contact_name
                             && (t.name.is_empty()
                                 || is_placeholder_thread_name(&t.name, &t.id)
@@ -8616,8 +8850,67 @@ fn build_oa_list_card(arr: &[Value]) -> Option<OaRichCard> {
     (!card.is_empty()).then_some(card)
 }
 
+fn decode_zinstant_data_payload(raw: &Value) -> Option<Value> {
+    use base64::Engine;
+    use std::io::Read;
+    let parsed = parse_embedded_json(raw)?;
+    let encoded = match &parsed {
+        Value::Object(m) => {
+            if m.contains_key("item") || m.contains_key("pcItem") || m.contains_key("post") {
+                return Some(parsed);
+            }
+            m.get("data").and_then(Value::as_str)?
+        }
+        Value::String(s) => s.as_str(),
+        _ => return None,
+    };
+    let clean = encoded.trim().trim_end_matches('=');
+    if clean.is_empty() {
+        return None;
+    }
+    let raw_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(clean)
+        .or_else(|_| base64::engine::general_purpose::STANDARD_NO_PAD.decode(clean))
+        .ok()?;
+    const MAX_ZINSTANT_JSON: u64 = 256 * 1024;
+    let mut out = Vec::new();
+    if flate2::read::ZlibDecoder::new(&raw_bytes[..])
+        .take(MAX_ZINSTANT_JSON)
+        .read_to_end(&mut out)
+        .is_ok()
+        && !out.is_empty()
+    {
+        if let Ok(v) = serde_json::from_slice::<Value>(&out) {
+            return Some(v);
+        }
+    }
+    if raw_bytes.first().is_some_and(|b| *b == b'{' || *b == b'[') {
+        if let Ok(v) = serde_json::from_slice::<Value>(&raw_bytes) {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// True when `url` is an HTTPS URL hosted directly on Zalo's `zadn.vn` CDN.
+pub fn is_allowed_zinstant_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    let Some(rest) = trimmed.strip_prefix("https://") else {
+        return false;
+    };
+    if rest.chars().any(char::is_whitespace) {
+        return false;
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = authority.split(':').next().unwrap_or("").to_ascii_lowercase();
+    host == "zadn.vn" || host.ends_with(".zadn.vn")
+}
+
 /// Extract structured OA / MiniApp / ZInstant / ECard rich card metadata from a Zalo wire payload.
-pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Value>) -> Option<OaRichCard> {
+pub fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Value>) -> Option<OaRichCard> {
     let raw = raw_content_val?;
     let parsed = parse_embedded_json(raw)?;
 
@@ -8644,17 +8937,23 @@ pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Valu
     }
 
     let params_val = obj.get("params").and_then(parse_embedded_json);
+    let params_obj_pre = params_val.as_ref().and_then(Value::as_object);
+    let zinstant_data_val = obj
+        .get("zinstant_data")
+        .or_else(|| params_obj_pre.and_then(|p| p.get("zinstant_data")))
+        .and_then(decode_zinstant_data_payload);
     let zinstant_val = obj
         .get("zinstant_msg")
         .and_then(parse_embedded_json)
         .or_else(|| {
-            params_val
-                .as_ref()
-                .and_then(Value::as_object)
+            params_obj_pre
                 .and_then(|p| p.get("zinstant_msg"))
                 .and_then(parse_embedded_json)
         });
-    let meta_val = zinstant_val.as_ref().or(params_val.as_ref());
+    let meta_val = zinstant_val
+        .as_ref()
+        .or(zinstant_data_val.as_ref())
+        .or(params_val.as_ref());
 
     if msg_type == "chat.ecard" {
         let ecard_type = obj
@@ -8686,6 +8985,7 @@ pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Valu
             source_label: None,
             items: Vec::new(),
             buttons,
+            zinstant_html_url: None,
         };
         return (!card.is_empty()).then_some(card);
     }
@@ -8704,11 +9004,57 @@ pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Valu
     if let Some(z) = &zinstant_val {
         collect_oa_buttons(z, &mut buttons);
     }
+    if let Some(zd) = &zinstant_data_val {
+        collect_oa_buttons(zd, &mut buttons);
+    }
 
     let mut items = collect_oa_nested_items(&parsed);
     if items.is_empty() {
         if let Some(m) = meta_val {
             items = collect_oa_nested_items(m);
+        }
+    }
+
+    let zdata_obj = zinstant_data_val.as_ref().and_then(Value::as_object);
+    let params_obj = params_obj_pre;
+    let item_obj = params_obj
+        .and_then(|p| p.get("item"))
+        .or_else(|| zdata_obj.and_then(|z| z.get("item")))
+        .and_then(Value::as_object);
+    let pc_item_obj = params_obj
+        .and_then(|p| p.get("pcItem"))
+        .or_else(|| zdata_obj.and_then(|z| z.get("pcItem")))
+        .and_then(Value::as_object);
+    let zinstant_html_url = pc_item_obj
+        .and_then(|m| pick_http_url(m, &["data_url"]))
+        .filter(|u| is_allowed_zinstant_url(u))
+        .or_else(|| {
+            item_obj
+                .and_then(|m| pick_http_url(m, &["data_url"]))
+                .filter(|u| u.contains("data=html") && is_allowed_zinstant_url(u))
+        });
+    let bundle_val = item_obj
+        .and_then(|m| m.get("bundle_data"))
+        .and_then(parse_embedded_json)
+        .or_else(|| {
+            pc_item_obj
+                .and_then(|m| m.get("bundle_data"))
+                .and_then(parse_embedded_json)
+        });
+    let post_obj = bundle_val
+        .as_ref()
+        .and_then(Value::as_object)
+        .and_then(|b| b.get("post"))
+        .and_then(Value::as_object);
+
+    if items.is_empty() {
+        if let Some(arr) = bundle_val
+            .as_ref()
+            .and_then(Value::as_object)
+            .and_then(|b| b.get("items"))
+            .and_then(Value::as_array)
+        {
+            items = extract_oa_card_items(arr);
         }
     }
 
@@ -8718,27 +9064,35 @@ pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Valu
         &["thumb", "thumbUrl", "image", "banner", "cover", "icon"],
     )
     .or_else(|| {
+        post_obj.and_then(|p| pick_http_url(p, &["thumbnail", "thumb", "image", "banner", "cover"]))
+    })
+    .or_else(|| {
         meta_val
             .and_then(Value::as_object)
             .and_then(|m| pick_http_url(m, &["thumb", "thumbUrl", "image", "banner", "cover"]))
     });
-    let title = pick_nonempty_str(obj, &["title", "name"]).or_else(|| {
-        meta_val
-            .and_then(Value::as_object)
-            .and_then(|m| pick_nonempty_str(m, &["title", "name"]))
-    });
+    let title = pick_nonempty_str(obj, &["title", "name"])
+        .or_else(|| post_obj.and_then(|p| pick_nonempty_str(p, &["title", "name"])))
+        .or_else(|| {
+            meta_val
+                .and_then(Value::as_object)
+                .and_then(|m| pick_nonempty_str(m, &["title", "name"]))
+        });
     let description = pick_nonempty_str(obj, &["description", "caption", "subTitle"])
+        .or_else(|| post_obj.and_then(|p| pick_nonempty_str(p, &["description", "desc", "caption"])))
         .or_else(|| meta_val.and_then(extract_custom_msg_text))
         .or_else(|| {
             meta_val
                 .and_then(Value::as_object)
                 .and_then(|m| pick_nonempty_str(m, &["description", "previewTxt"]))
         });
-    let url = pick_action_url(obj, &["href", "url", "link"]).or_else(|| {
-        meta_val
-            .and_then(Value::as_object)
-            .and_then(|m| pick_action_url(m, &["href", "url", "link"]))
-    });
+    let url = pick_action_url(obj, &["href", "url", "link"])
+        .or_else(|| post_obj.and_then(|p| pick_action_url(p, &["url", "href", "link"])))
+        .or_else(|| {
+            meta_val
+                .and_then(Value::as_object)
+                .and_then(|m| pick_action_url(m, &["href", "url", "link"]))
+        });
     let source_label = pick_nonempty_str(obj, &["src", "appName", "oaName"]).or_else(|| {
         meta_val
             .and_then(Value::as_object)
@@ -8756,6 +9110,7 @@ pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Valu
         && !is_oa_action_type
         && items.is_empty()
         && buttons.is_empty()
+        && zinstant_html_url.is_none()
         && !is_banner_only_notice
     {
         return None;
@@ -8788,6 +9143,7 @@ pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Valu
         source_label,
         items,
         buttons,
+        zinstant_html_url,
     };
     if let (Some(t), Some(d)) = (card.title.as_deref(), card.description.as_deref()) {
         if t.trim() == d.trim() {
@@ -8795,6 +9151,308 @@ pub(crate) fn extract_oa_rich_card(msg_type: &str, raw_content_val: Option<&Valu
         }
     }
     (!card.is_empty()).then_some(card)
+}
+
+fn decode_basic_html_entities(raw: &str) -> String {
+    raw.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ")
+}
+
+fn strip_html_tags_and_normalize(raw: &str) -> String {
+    let mut text_only = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => text_only.push(ch),
+            _ => {}
+        }
+    }
+    let decoded = decode_basic_html_entities(&text_only);
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn extract_html_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {
+    let mut offset = 0usize;
+    while let Some(pos) = tag[offset..].find(attr) {
+        let abs = offset + pos;
+        let boundary_ok = abs == 0
+            || tag.as_bytes()[abs - 1].is_ascii_whitespace()
+            || tag.as_bytes()[abs - 1] == b'<';
+        let after = abs + attr.len();
+        if boundary_ok && tag[after..].starts_with('=') {
+            let val_part = &tag[after + 1..];
+            let mut chars = val_part.char_indices();
+            if let Some((_, quote @ ('"' | '\''))) = chars.next() {
+                if let Some(end) = val_part[1..].find(quote) {
+                    return Some(&val_part[1..1 + end]);
+                }
+            }
+        }
+        offset = after;
+    }
+    None
+}
+
+fn resolve_zinstant_click_url(raw: &str) -> Option<String> {
+    let decoded = decode_basic_html_entities(raw.trim());
+    let t = decoded.trim();
+    if t.starts_with("http://") || t.starts_with("https://") || t.starts_with("zalo://") {
+        return Some(t.to_string());
+    }
+    if t.starts_with('{') {
+        if let Ok(Value::Object(obj)) = serde_json::from_str::<Value>(t) {
+            return pick_action_url(&obj, &["url", "href", "link"]);
+        }
+    }
+    None
+}
+
+fn parse_zinstant_attr_theme_urls(html: &str) -> std::collections::HashMap<String, String> {
+    let mut map = std::collections::HashMap::new();
+    let Some(start_tag) = html.find("<zinstant-attr-theme>") else {
+        return map;
+    };
+    let json_start = start_tag + "<zinstant-attr-theme>".len();
+    let Some(rel_end) = html[json_start..].find("</zinstant-attr-theme>") else {
+        return map;
+    };
+    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(&html[json_start..json_start + rel_end]) else {
+        return map;
+    };
+    for entry in entries {
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+        for (class_name, attrs_val) in obj {
+            let Some(attrs) = attrs_val.as_object() else {
+                continue;
+            };
+            let url = attrs
+                .get("data-click-data")
+                .or_else(|| attrs.get("data-href"))
+                .and_then(Value::as_str)
+                .and_then(resolve_zinstant_click_url);
+            if let Some(u) = url {
+                let base_class = class_name.split("--").next().unwrap_or(class_name);
+                map.entry(base_class.to_string()).or_insert(u);
+            }
+        }
+    }
+    map
+}
+
+fn find_first_class_url(
+    tag: &str,
+    url_map: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let classes = extract_html_attr(tag, "class")?;
+    for tok in classes.split_whitespace().rev() {
+        if let Some(url) = url_map.get(tok) {
+            return Some(url.clone());
+        }
+    }
+    None
+}
+
+fn extract_zinstant_banner_url(html: &str) -> Option<String> {
+    if let Some(img_pos) = html.find("id=\"img_banner\"").or_else(|| html.find("id='img_banner'")) {
+        let tag_start = html[..img_pos].rfind('<').unwrap_or(img_pos);
+        if let Some(tag_end_rel) = html[tag_start..].find('>') {
+            let img_tag = &html[tag_start..tag_start + tag_end_rel + 1];
+            if let Some(src) = extract_html_attr(img_tag, "src").map(str::trim) {
+                if src.starts_with("https://") || src.starts_with("http://") {
+                    return Some(src.to_string());
+                }
+            }
+            if let Some(classes) = extract_html_attr(img_tag, "class") {
+                if let (Some(st_s), Some(st_e)) = (html.find("<style>"), html.find("</style>")) {
+                    let style = &html[st_s..st_e];
+                    for cls in classes.split_whitespace().rev() {
+                        let selector = format!(".{cls} ");
+                        let selector_brace = format!(".{cls}{{");
+                        if let Some(rule_pos) = style.find(&selector).or_else(|| style.find(&selector_brace)) {
+                            let rule_end = style[rule_pos..].find('}').map_or(style.len(), |r| rule_pos + r);
+                            let rule = &style[rule_pos..rule_end];
+                            if let Some(url_idx) = rule.find("url(") {
+                                let after = &rule[url_idx + 4..];
+                                if let Some(close_idx) = after.find(')') {
+                                    let candidate = after[..close_idx].trim().trim_matches(|c| c == '"' || c == '\'');
+                                    if candidate.starts_with("https://") || candidate.starts_with("http://") {
+                                        return Some(candidate.to_string());
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let mut search_from = 0usize;
+    while let Some(link_rel) = html[search_from..].find("<link") {
+        let tag_start = search_from + link_rel;
+        let Some(tag_end_rel) = html[tag_start..].find('>') else {
+            break;
+        };
+        let tag = &html[tag_start..tag_start + tag_end_rel + 1];
+        search_from = tag_start + tag_end_rel + 1;
+        let is_preload = extract_html_attr(tag, "rel") == Some("preload");
+        let is_img = extract_html_attr(tag, "type").is_some_and(|t| t.starts_with("image/"));
+        if is_preload && is_img {
+            if let Some(href) = extract_html_attr(tag, "href").map(str::trim) {
+                if (href.starts_with("https://") || href.starts_with("http://"))
+                    && !href.contains("zds_ic_")
+                    && !href.contains("/icon_")
+                {
+                    return Some(href.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn extract_tag_inner_by_id(html: &str, id_attr: &str, close_tag: &str) -> Option<String> {
+    let needle_d = format!("id=\"{id_attr}\"");
+    let needle_s = format!("id='{id_attr}'");
+    let pos = html.find(&needle_d).or_else(|| html.find(&needle_s))?;
+    let open_end = html[pos..].find('>')? + pos + 1;
+    let close_rel = html[open_end..].find(close_tag)?;
+    let cleaned = strip_html_tags_and_normalize(&html[open_end..open_end + close_rel]);
+    (!cleaned.is_empty()).then_some(cleaned)
+}
+
+fn collect_p_paragraphs(slice: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    while let Some(p_rel) = slice[pos..].find("<p") {
+        let p_start = pos + p_rel;
+        let next_ch = slice.as_bytes().get(p_start + 2).copied();
+        if !matches!(next_ch, Some(b' ' | b'>' | b'\t' | b'\r' | b'\n')) {
+            pos = p_start + 2;
+            continue;
+        }
+        let Some(open_end_rel) = slice[p_start..].find('>') else {
+            break;
+        };
+        let inner_start = p_start + open_end_rel + 1;
+        let Some(close_rel) = slice[inner_start..].find("</p>") else {
+            break;
+        };
+        let cleaned = strip_html_tags_and_normalize(&slice[inner_start..inner_start + close_rel]);
+        if !cleaned.is_empty() {
+            out.push(cleaned);
+        }
+        pos = inner_start + close_rel + 4;
+    }
+    out
+}
+
+/// Parse a Zalo ZInstant PC HTML document (`pcItem.data_url`) into an enriched [`OaRichCard`].
+pub fn parse_zinstant_html(html: &str, base: &OaRichCard) -> Option<OaRichCard> {
+    if html.trim().is_empty() {
+        return None;
+    }
+    let url_map = parse_zinstant_attr_theme_urls(html);
+    let banner_thumb = extract_zinstant_banner_url(html);
+    let title = extract_tag_inner_by_id(html, "title", "</p>")
+        .or_else(|| extract_tag_inner_by_id(html, "title", "</div>"))
+        .or_else(|| extract_tag_inner_by_id(html, "title", "</span>"))
+        .or_else(|| extract_tag_inner_by_id(html, "title", "</h1>"))
+        .or_else(|| extract_tag_inner_by_id(html, "title", "</h2>"))
+        .or_else(|| extract_tag_inner_by_id(html, "title", "</h3>"));
+
+    let primary_url = html
+        .find("id=\"content\"")
+        .or_else(|| html.find("id='content'"))
+        .and_then(|pos| {
+            let start = html[..pos].rfind('<')?;
+            let end = html[start..].find('>')? + start + 1;
+            find_first_class_url(&html[start..end], &url_map)
+        });
+
+    let messages_desc = html
+        .find("id=\"messages\"")
+        .or_else(|| html.find("id='messages'"))
+        .map(|pos| {
+            let tail = &html[pos..];
+            let end_rel = tail
+                .find("id=\"messages_wmen\"")
+                .or_else(|| tail.find("id=\"buttons\""))
+                .or_else(|| tail.find("id=\"ReactionContainer\""))
+                .unwrap_or(tail.len());
+            collect_p_paragraphs(&tail[..end_rel]).join("\n")
+        })
+        .filter(|s| !s.is_empty());
+
+    let mut buttons = Vec::new();
+    if let Some(btn_pos) = html.find("id=\"buttons\"").or_else(|| html.find("id='buttons'")) {
+        let tail = &html[btn_pos..];
+        let end_rel = tail
+            .find("id=\"buttons_wmen\"")
+            .or_else(|| tail.find("id=\"ReactionContainer\""))
+            .unwrap_or(tail.len());
+        let btn_slice = &tail[..end_rel];
+        let mut search = 0usize;
+        while let Some(b_rel) = btn_slice[search..].find("id=\"button_") {
+            let attr_pos = search + b_rel;
+            let tag_start = btn_slice[..attr_pos].rfind('<').unwrap_or(attr_pos);
+            let Some(tag_end_rel) = btn_slice[tag_start..].find('>') else {
+                break;
+            };
+            let btn_tag = &btn_slice[tag_start..tag_start + tag_end_rel + 1];
+            let block_start = tag_start + tag_end_rel + 1;
+            let next_btn = btn_slice[block_start..]
+                .find("id=\"button_")
+                .map_or(btn_slice.len(), |n| block_start + n);
+            let block = &btn_slice[block_start..next_btn];
+            let label = collect_p_paragraphs(block).into_iter().next().unwrap_or_default();
+            let btn_url = find_first_class_url(btn_tag, &url_map);
+            if !label.is_empty() && !buttons.iter().any(|b: &OaCardButton| b.label == label && b.url == btn_url) {
+                buttons.push(OaCardButton {
+                    label,
+                    url: btn_url,
+                    action: None,
+                });
+            }
+            search = next_btn;
+        }
+    }
+
+    let mut updated = base.clone();
+    if banner_thumb.is_some() {
+        updated.banner_thumb = banner_thumb;
+    }
+    if title.is_some() {
+        updated.title = title;
+    }
+    if let Some(desc) = messages_desc {
+        updated.description = Some(desc);
+    }
+    if let Some(u) = primary_url {
+        updated.url = Some(u);
+    }
+    if !buttons.is_empty() {
+        if updated.url.is_none() {
+            updated.url = buttons.first().and_then(|b| b.url.clone());
+        }
+        updated.buttons = buttons;
+    }
+    if let (Some(t), Some(d)) = (updated.title.as_deref(), updated.description.as_deref()) {
+        if t.trim() == d.trim() {
+            updated.description = None;
+        }
+    }
+    (updated.richness() > base.richness() || updated.description != base.description)
+        .then_some(updated)
 }
 
 fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
@@ -9152,12 +9810,18 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         crate::ui::clock()
     };
 
-    let (reply_to_id, reply_to_sender, reply_to_text) = it
+    let quote_val = it
         .get("quote")
         .and_then(parse_embedded_json)
-        .filter(Value::is_object)
-        .map(|q| extract_quote_reply_fields(&q))
+        .filter(Value::is_object);
+    let (reply_to_id, reply_to_sender, reply_to_text) = quote_val
+        .as_ref()
+        .map(extract_quote_reply_fields)
         .unwrap_or((None, None, None));
+    let reply_to_thumb = quote_val
+        .as_ref()
+        .and_then(extract_quote_thumb_url)
+        .map(|(u, _)| u);
 
     let (reactions, reaction_summaries) = {
         let mut summaries = crate::reactions::parse_reactions(it);
@@ -9292,6 +9956,7 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         reply_to_id,
         reply_to_sender,
         reply_to_text,
+        reply_to_thumb,
         reactions,
         reaction_summaries,
         is_pinned: false,
@@ -9965,6 +10630,21 @@ pub fn is_system_or_oa_thread(thread_id: &str, thread_name: &str) -> bool {
 pub async fn check_friendship_status(s: &Session, fid: &str) -> Result<FriendshipStatus> {
     let resp = get_friend_request_status(s, fid).await?;
     Ok(parse_friendship_status_response(&resp))
+}
+
+/// Check friendship status and clarify whether a `Stranger` result actually belongs to an OA (`type >= 1`).
+pub async fn check_friendship_or_oa(s: &Session, fid: &str) -> Result<(FriendshipStatus, bool)> {
+    let st = check_friendship_status(s, fid).await?;
+    if st == FriendshipStatus::Stranger {
+        if let Ok(profiles) = get_mini_profiles(s, &[fid.to_string()]).await {
+            if let Some(p) = profiles.get(fid) {
+                if profile_is_oa(p) == Some(true) {
+                    return Ok((FriendshipStatus::Unknown, true));
+                }
+            }
+        }
+    }
+    Ok((st, false))
 }
 /// Check friend request status with a target user (`/api/friend/reqstatus`, cmd `11430`).
 pub async fn get_friend_request_status(s: &Session, fid: &str) -> Result<Value> {
@@ -11444,6 +12124,8 @@ pub fn build_sync_v2_payload(
         .map_err(|_| anyhow::anyhow!("chưa có khóa Sync V2 — gọi wake_phone_sync_v2 trước"))?;
     let (ik_pub, ek_pub) = (keys.ik_pub, keys.ek_pub);
 
+    // Zalo PC 26.11.12 `shared-worker.js` uses 1_000 for conversations and 100_000 for messages;
+    // keeping limits within i32 prevents mobile JSON/protobuf decoders from rejecting the request.
     let (req_type, queries) = if partitions.is_empty() {
         (
             "conversation",
@@ -11451,7 +12133,7 @@ pub fn build_sync_v2_payload(
                 "partition": "",
                 "from": 0,
                 "to": 9_007_199_254_740_991_i64,
-                "limit": 9_007_199_254_740_991_i64
+                "limit": 1_000_i64
             })],
         )
     } else {
@@ -11467,7 +12149,7 @@ pub fn build_sync_v2_payload(
                     "partition": partition_str,
                     "from": 0,
                     "to": 9_007_199_254_740_991_i64,
-                    "limit": 9_007_199_254_740_991_i64
+                    "limit": 100_000_i64
                 })
             })
             .collect();
@@ -11771,6 +12453,13 @@ pub async fn clean_sync(s: &Session, public_key: &str) -> Result<Value> {
 /// Mobile sync control event received via WebSocket (`cmd 601`/`602`/`603`) or `lp_control`
 /// (`act_type: "transfer_msg" | "syncmsgmb" | "transfer_sync2"`, `main-startup.js:647494`).
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MobileSyncV1Status {
+    Active,
+    Idle,
+    Failed(i64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MobileSyncControlEvent {
     /// `act == "transfer_after_login"` — carries `temp_key` issued right after QR scan.
     TransferAfterLogin { temp_key: String },
@@ -11800,6 +12489,11 @@ pub enum MobileSyncControlEvent {
     SyncV2EmptyDone { sync_id: String },
     /// `act == "transfer_status"` (`status == 2`) — phone went idle/backgrounded.
     SyncV2MobileIdle { sync_id: String },
+    SyncV1Status {
+        pc_name: String,
+        public_key: String,
+        status: MobileSyncV1Status,
+    },
     /// `act == "transfer_error"`, `upload_batch` with `err != 0`, or fatal mobile status (9/10).
     SyncV2Error {
         sync_id: String,
@@ -11870,7 +12564,9 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
             crate::logger::log_sync(&format!(
                 "ctrl transfer_sync2: act={act} sync={sid_log} status={st_log:?} batchType={bt_log:?} err={err_log:?} isLast={last_log:?} has_url={has_url}"
             ));
-        } else if matches!(act_type, "transfer_msg" | "syncmsgmb") && act != "transfer_after_login" {
+        } else if matches!(act_type, "transfer_msg" | "syncmsgmb")
+            && !matches!(act, "transfer_after_login" | "transfer_error")
+        {
             let ua_log = parsed_data
                 .get("user_action")
                 .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()));
@@ -11995,6 +12691,32 @@ pub fn extract_mobile_sync_controls(data_node: &Value) -> Vec<MobileSyncControlE
                     out.push(MobileSyncControlEvent::SyncV2EmptyDone { sync_id: sid });
                 } else {
                     out.push(MobileSyncControlEvent::MobileBusyRestoring);
+                }
+            }
+            "transfer_error" if act_type != "transfer_sync2" => {
+                let number = |field| {
+                    parsed_data
+                        .get(field)
+                        .and_then(|v| v.as_i64().or_else(|| v.as_str()?.parse().ok()))
+                };
+                let status = match (number("error_code"), number("status")) {
+                    (Some(code), _) if code != 0 => MobileSyncV1Status::Failed(code),
+                    (_, Some(1)) => MobileSyncV1Status::Active,
+                    (_, Some(2)) => MobileSyncV1Status::Idle,
+                    _ => continue,
+                };
+                let Some(pc_name) = parsed_data.get("pc_name").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(public_key) = parsed_data.get("public_key").and_then(Value::as_str) else {
+                    continue;
+                };
+                if !pc_name.is_empty() && !public_key.is_empty() {
+                    out.push(MobileSyncControlEvent::SyncV1Status {
+                        pc_name: pc_name.to_owned(),
+                        public_key: public_key.to_owned(),
+                        status,
+                    });
                 }
             }
             "transfer_error" => {

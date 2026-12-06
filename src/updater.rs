@@ -42,6 +42,30 @@ pub struct DownloadRequest<'a> {
     pub limits: DownloadLimits,
 }
 
+/// Portable install target for the running executable `exe`.
+///
+/// Inside an AppImage, `exe` lives in the read-only mount `$APPDIR`, and the
+/// file to replace is `$APPIMAGE`. The runtime sets both together, so `$APPIMAGE`
+/// is trusted only while `exe` is inside `$APPDIR`; variables inherited from
+/// another AppImage fail that check and `exe` is returned unchanged.
+pub fn portable_install_path(
+    exe: PathBuf,
+    appimage: Option<std::ffi::OsString>,
+    appdir: Option<std::ffi::OsString>,
+) -> PathBuf {
+    match (appimage, appdir) {
+        (Some(image), Some(dir))
+            if Path::new(&image).is_absolute()
+                && Path::new(&dir).is_absolute()
+                && Path::new(&dir).parent().is_some()
+                && exe.starts_with(&dir) =>
+        {
+            PathBuf::from(image)
+        }
+        _ => exe,
+    }
+}
+
 /// Explicit destination selected by the platform adapter, not remote metadata.
 pub enum InstallTarget {
     /// Replace a portable executable and preserve its permissions.
@@ -66,27 +90,18 @@ pub fn validate_asset_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Verify asset filename safety, optional SHA-256 digest, and platform binary/archive magic bytes.
-///
-/// # Errors
-/// Returns an error if the asset name is unsafe, the SHA-256 digest is malformed or mismatches,
-/// or the binary/archive magic header does not match its file extension.
-pub fn verify_asset_integrity(
-    asset_name: &str,
-    bytes: &[u8],
-    expected_sha256: Option<&str>,
-) -> Result<(), String> {
-    validate_asset_name(asset_name)?;
-    if let Some(expected) = expected_sha256 {
-        let clean_expected = expected.trim().strip_prefix("sha256:").unwrap_or(expected.trim());
-        if clean_expected.len() != 64 || !clean_expected.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Mã SHA-256 của gói cập nhật không hợp lệ".into());
-        }
-        let actual = format!("{:x}", Sha256::digest(bytes));
-        if !actual.eq_ignore_ascii_case(clean_expected) {
-            return Err("Mã kiểm tra toàn vẹn SHA-256 không khớp".into());
-        }
+fn normalize_required_sha256(expected_sha256: Option<&str>) -> Result<&str, String> {
+    let expected = expected_sha256
+        .ok_or_else(|| "Thiếu mã kiểm tra toàn vẹn SHA-256 cho gói cập nhật".to_string())?;
+    let trimmed = expected.trim();
+    let clean_expected = trimmed.strip_prefix("sha256:").unwrap_or(trimmed);
+    if clean_expected.len() != 64 || !clean_expected.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Mã SHA-256 của gói cập nhật không hợp lệ".into());
     }
+    Ok(clean_expected)
+}
+
+fn verify_asset_magic(asset_name: &str, bytes: &[u8]) -> Result<(), String> {
     let name = asset_name.to_ascii_lowercase();
     if name.ends_with(".exe") && !bytes.starts_with(b"MZ") {
         return Err("File cập nhật không có chữ ký PE hợp lệ".into());
@@ -109,12 +124,31 @@ pub fn verify_asset_integrity(
     Ok(())
 }
 
+/// Verify asset filename safety, required SHA-256 digest, and platform binary/archive magic bytes.
+///
+/// # Errors
+/// Returns an error if the asset name is unsafe, the SHA-256 digest is missing, malformed, or
+/// mismatches, or the binary/archive magic header does not match its file extension.
+pub fn verify_asset_integrity(
+    asset_name: &str,
+    bytes: &[u8],
+    expected_sha256: Option<&str>,
+) -> Result<(), String> {
+    validate_asset_name(asset_name)?;
+    let clean_expected = normalize_required_sha256(expected_sha256)?;
+    let actual = format!("{:x}", Sha256::digest(bytes));
+    if !actual.eq_ignore_ascii_case(clean_expected) {
+        return Err("Mã kiểm tra toàn vẹn SHA-256 không khớp".into());
+    }
+    verify_asset_magic(asset_name, bytes)
+}
+
 /// Download and validate an asset before any installation destination is touched.
 /// The caller supplies a dedicated, cookie-free client and a progress callback.
 ///
 /// # Errors
 /// Rejects malformed metadata, HTTP failures, incomplete bodies, resource limits,
-/// unsupported executable signatures, and checksum mismatches.
+/// unsupported executable signatures, and missing or mismatched checksums.
 pub async fn download_release(
     client: &reqwest::Client,
     request: &DownloadRequest<'_>,
@@ -125,12 +159,7 @@ pub async fn download_release(
     if limits.min_bytes > limits.max_bytes || limits.max_bytes > usize::MAX as u64 {
         return Err("Giới hạn dung lượng cập nhật không hợp lệ".into());
     }
-    if let Some(hash) = request.expected_sha256 {
-        let clean_hash = hash.trim().strip_prefix("sha256:").unwrap_or(hash.trim());
-        if clean_hash.len() != 64 || !clean_hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err("Mã SHA-256 của gói cập nhật không hợp lệ".into());
-        }
-    }
+    let clean_expected = normalize_required_sha256(request.expected_sha256)?;
     if request
         .expected_size
         .is_some_and(|size| size > limits.max_bytes)
@@ -183,14 +212,11 @@ pub async fn download_release(
         {
             return Err("Gói cập nhật tải về chưa hoàn tất".into());
         }
-        if let Some(expected) = request.expected_sha256 {
-            let clean_expected = expected.trim().strip_prefix("sha256:").unwrap_or(expected.trim());
-            let actual_hash = format!("{:x}", hasher.finalize());
-            if !actual_hash.eq_ignore_ascii_case(clean_expected) {
-                return Err("Mã kiểm tra toàn vẹn SHA-256 không khớp".into());
-            }
+        let actual_hash = format!("{:x}", hasher.finalize());
+        if !actual_hash.eq_ignore_ascii_case(clean_expected) {
+            return Err("Mã kiểm tra toàn vẹn SHA-256 không khớp".into());
         }
-        verify_asset_integrity(request.asset_name, &bytes, None)?;
+        verify_asset_magic(request.asset_name, &bytes)?;
         progress(actual, total.max(actual));
         Ok(bytes)
     };
