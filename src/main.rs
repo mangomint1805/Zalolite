@@ -84,6 +84,17 @@ fn main() -> Result<()> {
         println!("{}", data_path.display());
         return Ok(());
     }
+    // `--import-login <dir>`: take the Zalo login of another Zalolite folder (the Windows
+    // install on a dual boot) before anything opens the session. Done in a fresh process so
+    // the old one cannot write its own session back over the copy on exit.
+    if let Some(i) = args.iter().position(|a| a == "--import-login") {
+        if let Some(src) = args.get(i + 1) {
+            match zalo_rust::windows_share::copy_login(std::path::Path::new(src), &data_path) {
+                Ok(uin) => eprintln!("✅ Đã dùng đăng nhập của tài khoản {uin} từ {src}"),
+                Err(e) => eprintln!("⚠️ Không lấy được đăng nhập từ {src}: {e:#}"),
+            }
+        }
+    }
     std::panic::set_hook(Box::new(|info| {
         use std::io::Write;
         let ts = std::time::SystemTime::now()

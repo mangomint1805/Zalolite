@@ -30,6 +30,7 @@ pub mod socket;
 pub mod storage_manager;
 pub mod store;
 pub mod system_notice;
+pub mod windows_share;
 pub mod group_llm;
 pub mod group_stats;
 pub mod group_watch;

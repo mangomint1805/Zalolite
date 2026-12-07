@@ -2029,6 +2029,8 @@ pub struct ZaloGuiApp {
     sheet_profile_requested: String,
     /// Height the area under the message list actually used last frame (composer + bars).
     measured_composer_h: f32,
+    /// Zalolite installs found on a mounted Windows partition, with the scan time.
+    win_share_scan: Option<(std::time::Instant, Vec<crate::windows_share::WindowsInstall>)>,
     /// (thread id, message id) whose reaction list is open.
     reactions_dialog: Option<(String, String)>,
     /// Selected reaction type tab in that dialog (None = all).
@@ -2522,6 +2524,7 @@ impl ZaloGuiApp {
             forward_category: None,
             forward_selected_ids: Vec::new(),
             forward_note: String::new(),
+            win_share_scan: None,
             measured_composer_h: 0.0,
             sheet_profile_requested: String::new(),
             mention_profile_sheet: None,
@@ -7759,6 +7762,7 @@ impl ZaloGuiApp {
                         .size(13.5),
                     );
                     ui.add_space(18.0);
+                    self.render_windows_login_banner(ui, pal);
 
                     let card_w = (ui.available_width() - 32.0).clamp(240.0, 360.0);
                     let qr_box_side = (card_w - 8.0).min(268.0);

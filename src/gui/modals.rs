@@ -2429,6 +2429,7 @@ impl ZaloGuiApp {
                                                 });
                                             });
 
+                                            self.render_windows_share_card(ui, pal, card_w);
                                             ui.add_space(14.0);
                                             ui.horizontal(|ui| {
                                                 ui.label(RichText::new("Danh sách tài khoản đã lưu").color(pal.text_primary).size(13.5).strong());
@@ -14153,4 +14154,169 @@ fn extract_markdown_links_inline(s: &str) -> String {
         }
     }
     out
+}
+
+impl ZaloGuiApp {
+    /// Zalolite installs on a mounted Windows partition (Linux only), rescanned every 3 s.
+    pub(super) fn windows_installs(&mut self) -> Vec<crate::windows_share::WindowsInstall> {
+        if !cfg!(target_os = "linux") {
+            return Vec::new();
+        }
+        let stale = self
+            .win_share_scan
+            .as_ref()
+            .is_none_or(|(t, _)| t.elapsed() > std::time::Duration::from_secs(3));
+        if stale {
+            let found = crate::windows_share::find_windows_installs(&crate::windows_share::mount_roots());
+            self.win_share_scan = Some((std::time::Instant::now(), found));
+        }
+        self.win_share_scan.as_ref().map(|(_, v)| v.clone()).unwrap_or_default()
+    }
+
+    /// Restart Zalolite so the new process copies the login from `dir` before it starts.
+    pub(super) fn relaunch_importing_login(&mut self, ctx: &egui::Context, dir: &std::path::Path) {
+        let Ok(exe) = std::env::current_exe() else {
+            self.show_toast("⚠️ Không tìm thấy đường dẫn Zalolite để khởi động lại");
+            return;
+        };
+        // Keep this run's options (e.g. --data-dir), drop any earlier --import-login.
+        let mut args: Vec<std::ffi::OsString> = Vec::new();
+        let mut it = std::env::args_os().skip(1);
+        while let Some(a) = it.next() {
+            if a == "--import-login" {
+                it.next();
+            } else {
+                args.push(a);
+            }
+        }
+        if !args.iter().any(|a| a == "--gui") {
+            args.push("--gui".into());
+        }
+        // Wait for this process to exit and drop the single-instance lock first.
+        let spawned = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("sleep 2; exec \"$@\"")
+            .arg("sh")
+            .arg(exe)
+            .args(args)
+            .arg("--import-login")
+            .arg(dir)
+            .spawn();
+        match spawned {
+            Ok(_) => {
+                self.allow_quit = true;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+            Err(e) => self.show_toast(format!("⚠️ Không khởi động lại được: {e}")),
+        }
+    }
+
+    /// Login screen banner: reuse the Windows install's login instead of a new QR login
+    /// (which would log the Windows side out).
+    pub(super) fn render_windows_login_banner(&mut self, ui: &mut egui::Ui, pal: &ThemePalette) {
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        let installs: Vec<_> = self.windows_installs().into_iter().filter(|w| w.uin.is_some()).collect();
+        let card_w = (ui.available_width() - 32.0).clamp(240.0, 360.0);
+        egui::Frame::none()
+            .fill(pal.bg_elevated)
+            .rounding(Rounding::same(12.0))
+            .stroke(Stroke::new(1.0_f32, pal.border))
+            .inner_margin(Margin::symmetric(16.0, 10.0))
+            .show(ui, |ui| {
+                ui.set_width(card_w);
+                if installs.is_empty() {
+                    ui.label(
+                        RichText::new(
+                            "Có Zalolite trên Windows? Mở ổ Windows trong trình quản lý file, \
+                             Zalolite sẽ dùng luôn đăng nhập bên đó, khỏi quét QR và không bị đá nhau.",
+                        )
+                        .size(11.8)
+                        .color(pal.text_secondary),
+                    );
+                    return;
+                }
+                for w in installs {
+                    let who = w.name.clone().or(w.uin.clone()).unwrap_or_default();
+                    let btn = egui::Button::new(
+                        RichText::new(format!("{}  Dùng đăng nhập từ Windows: {who}", lucide::LOG_OUT))
+                            .size(13.0)
+                            .color(pal.primary_fg),
+                    )
+                    .fill(pal.primary)
+                    .rounding(Rounding::same(8.0))
+                    .min_size(Vec2::new(card_w, 34.0));
+                    if ui.add(btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        let ctx = ui.ctx().clone();
+                        self.relaunch_importing_login(&ctx, &w.dir);
+                    }
+                }
+            });
+        ui.add_space(12.0);
+    }
+
+    /// Settings → Account card: copy the login between Linux and the Windows install.
+    pub(super) fn render_windows_share_card(&mut self, ui: &mut egui::Ui, pal: &ThemePalette, card_w: f32) {
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        let installs = self.windows_installs();
+        ui.add_space(14.0);
+        ui.label(
+            RichText::new("Dùng chung đăng nhập với Windows")
+                .color(pal.text_primary)
+                .size(13.5)
+                .strong(),
+        );
+        ui.add_space(6.0);
+        settings_card_frame(pal).show(ui, |ui| {
+            ui.set_min_width(card_w);
+            ui.set_max_width(card_w);
+            ui.label(
+                RichText::new(
+                    "Zalo chỉ cho 1 máy tính đăng nhập một lúc. Windows và Xubuntu dùng chung \
+                     một phiên thì đổi hệ điều hành không phải quét QR và không đá nhau.",
+                )
+                .size(11.8)
+                .color(pal.text_secondary),
+            );
+            ui.add_space(8.0);
+            if installs.is_empty() {
+                ui.label(
+                    RichText::new("Chưa thấy Zalolite trên Windows. Mở ổ Windows trong trình quản lý file trước nha.")
+                        .size(12.0)
+                        .color(pal.text_muted),
+                );
+                return;
+            }
+            let data_dir = std::env::current_dir().unwrap_or_default();
+            for w in installs {
+                let who = w.name.clone().or(w.uin.clone()).unwrap_or_else(|| "chưa đăng nhập".into());
+                ui.label(RichText::new(format!("Windows: {who}")).size(12.5).color(pal.text_primary));
+                ui.horizontal_wrapped(|ui| {
+                    if w.uin.is_some()
+                        && settings_btn_accent(ui, "Lấy đăng nhập từ Windows", pal).clicked()
+                    {
+                        let ctx = ui.ctx().clone();
+                        self.relaunch_importing_login(&ctx, &w.dir);
+                    }
+                    if !self.user_uin.is_empty()
+                        && settings_btn_accent(ui, "Gửi đăng nhập này sang Windows", pal).clicked()
+                    {
+                        match crate::windows_share::copy_login(&data_dir, &w.dir) {
+                            Ok(_) => {
+                                self.win_share_scan = None;
+                                self.show_toast("✅ Đã gửi đăng nhập sang Zalolite trên Windows");
+                            }
+                            Err(e) => self.show_toast(format!(
+                                "⚠️ Không ghi được vào ổ Windows: {e:#}. Có thể ổ đang chỉ đọc (tắt Fast Startup trên Windows)."
+                            )),
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+            }
+        });
+    }
 }
