@@ -1167,8 +1167,19 @@ impl ZaloGuiApp {
                                 } else {
                                     "Nhóm".to_string()
                                 };
+                                let unread_tab_cnt = self
+                                    .threads
+                                    .iter()
+                                    .filter(|t| self.unread_counts.get(&t.id).copied().unwrap_or(0) > 0)
+                                    .count();
+                                let unread_tab_label = if unread_tab_cnt > 0 {
+                                    format!("Chưa đọc ({unread_tab_cnt})")
+                                } else {
+                                    "Chưa đọc".to_string()
+                                };
                                 for (filter, label) in [
                                     (ThreadFilter::All, "Tất cả".to_string()),
+                                    (ThreadFilter::Unread, unread_tab_label),
                                     (ThreadFilter::Direct, "Cá nhân".to_string()),
                                     (ThreadFilter::Groups, group_tab_label),
                                 ] {
@@ -1540,6 +1551,10 @@ impl ZaloGuiApp {
                             }
                             let pass_filter = match self.thread_filter {
                                 ThreadFilter::All => true,
+                                ThreadFilter::Unread => {
+                                    self.unread_counts.get(&t.id).copied().unwrap_or(0) > 0
+                                        || *idx == self.selected_thread_index
+                                }
                                 ThreadFilter::Direct => !t.is_group,
                                 ThreadFilter::Groups => t.is_group,
                             };

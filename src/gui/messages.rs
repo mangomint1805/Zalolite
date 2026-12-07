@@ -1088,28 +1088,68 @@ pub(super) fn is_system_notice_message(msg: &ChatMessage) -> bool {
     let t = msg.text.trim();
     t.starts_with("[Hệ thống]")
         || t.starts_with("[Thông báo]")
-        || (t.starts_with("Bạn và ") && t.contains("đã trở thành bạn bè"))
-        || t.contains("đã thêm bạn vào nhóm")
-        || t.contains("đã tham gia nhóm")
-        || t.contains("đã rời khỏi nhóm")
-        || t.contains("đã đổi tên nhóm")
-        || t.contains("đã ghim tin nhắn")
-        || t.contains("đã bỏ ghim tin nhắn")
+        || crate::system_notice::classify(t).is_some()
 }
 
-/// Render a centered system event pill (e.g., friend connected, group event).
+/// Render a centered system event pill (pin, member join/leave, poll vote, group change),
+/// or a reminder card for `Nhắc hẹn`, like Zalo PC.
 pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pal: &ThemePalette) {
+    use crate::system_notice::NoticeKind;
     let avail_w = ui.available_width();
     let text = msg.text.trim();
+    let kind = crate::system_notice::classify(text);
+    if let Some(NoticeKind::Reminder { who, title, when }) = &kind {
+        let card_w = avail_w.clamp(160.0, 300.0);
+        ui.vertical_centered(|ui| {
+            if let Some(who) = who {
+                ui.label(
+                    RichText::new(format!("{who} đã tạo nhắc hẹn mới"))
+                        .size(11.5)
+                        .color(pal.text_muted),
+                );
+                ui.add_space(4.0);
+            }
+            egui::Frame::none()
+                .fill(pal.bg_elevated)
+                .stroke(Stroke::new(1.0_f32, pal.primary))
+                .rounding(Rounding::same(12.0))
+                .inner_margin(Margin::symmetric(14.0, 10.0))
+                .show(ui, |ui| {
+                    ui.set_width(card_w - 28.0);
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(lucide::CLOCK).size(20.0).color(pal.primary));
+                        ui.add_space(6.0);
+                        ui.vertical(|ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(title).size(13.5).strong().color(pal.text_primary),
+                                )
+                                .wrap(),
+                            );
+                            if !when.is_empty() {
+                                ui.label(RichText::new(when).size(12.0).color(pal.text_secondary));
+                            }
+                        });
+                    });
+                });
+        });
+        return;
+    }
+    let icon = match kind {
+        Some(NoticeKind::Pin) => lucide::PIN,
+        Some(NoticeKind::Join) => lucide::USER_PLUS,
+        Some(NoticeKind::Leave) => lucide::LOG_OUT,
+        Some(NoticeKind::Group) => lucide::USERS,
+        Some(NoticeKind::Poll) => lucide::CHECK_CHECK,
+        Some(NoticeKind::Friend) => lucide::USER,
+        _ => lucide::INFO,
+    };
+    let label = format!("{icon}  {text}");
     ui.horizontal(|ui| {
         let text_w = ui.fonts(|f| {
-            f.layout_no_wrap(
-                text.to_string(),
-                FontId::proportional(12.0),
-                pal.text_secondary,
-            )
-            .size()
-            .x
+            f.layout_no_wrap(label.clone(), FontId::proportional(12.0), pal.text_secondary)
+                .size()
+                .x
         });
         let pill_w = (text_w + 28.0).min((avail_w - 24.0).max(40.0));
         let left_pad = ((avail_w - pill_w) * 0.5).max(0.0);
@@ -1124,12 +1164,8 @@ pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pa
             .show(ui, |ui| {
                 ui.set_max_width(pill_w);
                 ui.add(
-                    egui::Label::new(
-                        RichText::new(format!("{} {text}", lucide::SPARKLES))
-                            .size(12.0)
-                            .color(pal.text_secondary),
-                    )
-                    .wrap(),
+                    egui::Label::new(RichText::new(label).size(12.0).color(pal.text_secondary))
+                        .wrap(),
                 );
             });
     });
