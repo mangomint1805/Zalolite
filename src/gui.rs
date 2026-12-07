@@ -2027,6 +2027,8 @@ pub struct ZaloGuiApp {
     mention_profile_sheet: Option<MentionProfileSheet>,
     /// uid whose full profile (cover, gender, birthday) the open sheet already requested.
     sheet_profile_requested: String,
+    /// Height the area under the message list actually used last frame (composer + bars).
+    measured_composer_h: f32,
     /// (thread id, message id) whose reaction list is open.
     reactions_dialog: Option<(String, String)>,
     /// Selected reaction type tab in that dialog (None = all).
@@ -2520,6 +2522,7 @@ impl ZaloGuiApp {
             forward_category: None,
             forward_selected_ids: Vec::new(),
             forward_note: String::new(),
+            measured_composer_h: 0.0,
             sheet_profile_requested: String::new(),
             mention_profile_sheet: None,
             reactions_dialog: None,

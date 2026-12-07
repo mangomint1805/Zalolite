@@ -7379,7 +7379,8 @@ impl ZaloGuiApp {
                     let base_composer_h = if posting_restricted { 64.0 } else { 108.0 };
                     let msg_area_height = compute_chat_stream_height(
                         ui.available_height(),
-                        base_composer_h + composer_extra_h + picker_reserve,
+                        (base_composer_h + composer_extra_h + picker_reserve)
+                            .max(self.measured_composer_h),
                     );
                     let scroll_id = ui.make_persistent_id(Id::new(("chat_scroll", &thread_id)));
                     let rendered_offset_y = egui::scroll_area::State::load(ctx, scroll_id)
@@ -8361,6 +8362,7 @@ impl ZaloGuiApp {
                         }
                     }
 
+                    let bottom_start_y = ui.cursor().top();
                     if posting_restricted {
                         egui::Frame::none()
                             .fill(pal.bg_sidebar)
@@ -9842,6 +9844,15 @@ impl ZaloGuiApp {
                                     }
                                 });
                         });
+
+                    // Real height of everything under the message list (banners, reply bar,
+                    // wrapped composer). Next frame reserves at least this, so the list never
+                    // pushes the composer below the window when text wraps earlier than estimated.
+                    let bottom_used = (ui.min_rect().bottom() - bottom_start_y).max(0.0);
+                    if (bottom_used - self.measured_composer_h).abs() > 0.5 {
+                        self.measured_composer_h = bottom_used;
+                        ctx.request_repaint();
+                    }
 
                     // 4a. Floating Mention Suggestion Popover (`egui::Area`, rendered AFTER composer bar)
                     let mut click_chosen_mention = None;
