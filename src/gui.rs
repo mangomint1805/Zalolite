@@ -3974,6 +3974,56 @@ impl ZaloGuiApp {
         self.publish_known_threads();
     }
 
+    /// Mark threads read: badge, read-point and DB. With `tell_server`, also send Zalo the
+    /// seen marker so the phone (and other devices) clear them too.
+    pub(crate) fn mark_threads_read(&mut self, ctx: &egui::Context, tids: &[String], tell_server: bool) {
+        let mut db_points: Vec<(String, String)> = Vec::new();
+        let mut seen_cmds: Vec<(String, bool, String)> = Vec::new();
+        for tid in tids {
+            self.unread_counts.remove(tid);
+            self.reaction_unread_counts.remove(tid);
+            let Some(t) = self.threads.iter_mut().find(|t| &t.id == tid) else {
+                continue;
+            };
+            for m in &t.messages {
+                if !m.id.is_empty() {
+                    self.notified_msg_ids.insert(m.id.clone());
+                }
+            }
+            if let Some(mid) = advance_thread_read_point(t) {
+                db_points.push((tid.clone(), mid));
+            }
+            if tell_server && !self.settings.block_seen {
+                if let Some(last) = t.messages.iter().rev().find(|m| !m.id.is_empty() && !m.id.starts_with("local_")) {
+                    seen_cmds.push((tid.clone(), t.is_group, last.id.clone()));
+                }
+            }
+        }
+        if !db_points.is_empty() {
+            let uin_c = self.user_uin.clone();
+            std::thread::spawn(move || {
+                let db = crate::store::db_path_for_account(&uin_c);
+                if let Ok(mut store) = crate::store::MessageStore::open(&db) {
+                    for (tid, mid) in db_points {
+                        let _ = store.set_thread_read(&tid, &mid);
+                    }
+                }
+            });
+        }
+        if !seen_cmds.is_empty() {
+            if let Some(tx) = WORKER_TX.get() {
+                let _ = tx.send(WorkerCmd::SendSeenBatch(seen_cmds));
+            }
+        }
+        let total_unread: usize = self.unread_counts.values().sum();
+        let title = if total_unread > 0 {
+            format!("({total_unread}) Zalolite")
+        } else {
+            "Zalolite".to_string()
+        };
+        ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+    }
+
     /// Clear active thread's unread badge and advance its read-point when focused (#146).
     fn mark_active_thread_read_if_focused(&mut self, ctx: &egui::Context) {
         if !self.effective_window_focused(ctx) {
@@ -4365,6 +4415,11 @@ impl ZaloGuiApp {
                                                 if !is_thread_muted
                                                     && !parked
                                                     && !is_history_delivery
+                                                    && notify_items.iter().any(|(mid, _, _)| {
+                                                        existing.messages.iter().any(|m| {
+                                                            &m.id == mid && is_fresh_for_banner(m.ts)
+                                                        })
+                                                    })
                                                 {
                                                     new_incoming_alert = true;
                                                     if let Some((_, sender_raw, text_raw)) =
@@ -4547,6 +4602,11 @@ impl ZaloGuiApp {
                                     && !is_thread_muted
                                     && inc_cnt > 0
                                     && (nt.id != active_tid || !is_focused)
+                                    && unseen_items.iter().any(|(mid, _, _)| {
+                                        nt.messages
+                                            .iter()
+                                            .any(|m| &m.id == mid && is_fresh_for_banner(m.ts))
+                                    })
                                 {
                                     new_incoming_alert = true;
                                     if let Some((_, sender_raw, text_raw)) =
@@ -5461,9 +5521,35 @@ impl ZaloGuiApp {
                     ctx.request_repaint();
                 }
                 GuiEvent::SeenEventsReceived(evs) => {
+                    // Reads made on my phone/other devices: clear the badge here too.
+                    let mut read_elsewhere: Vec<String> = Vec::new();
+                    for ev in &evs {
+                        let Some(mid) = ev.msg_id.as_deref() else { continue };
+                        let Some(t) = self.threads.iter().find(|t| t.id == ev.thread_id) else {
+                            continue;
+                        };
+                        let mine = ev.uid == self.user_uin
+                            // 1-1 receipt pointing at a message they sent: only I can have read it.
+                            || (!t.is_group
+                                && t.messages.iter().any(|m| m.id == mid && !m.is_outgoing));
+                        if mine && !read_elsewhere.contains(&t.id) {
+                            read_elsewhere.push(t.id.clone());
+                        }
+                    }
+                    if !read_elsewhere.is_empty() {
+                        self.mark_threads_read(ctx, &read_elsewhere, false);
+                    }
                     for ev in evs {
                         if ev.uid == self.user_uin || ev.uid.is_empty() {
                             continue;
+                        }
+                        if let (Some(mid), Some(t)) = (
+                            ev.msg_id.as_deref(),
+                            self.threads.iter().find(|t| t.id == ev.thread_id),
+                        ) {
+                            if !t.is_group && t.messages.iter().any(|m| m.id == mid && !m.is_outgoing) {
+                                continue;
+                            }
                         }
                         if let Some(t) = self.threads.iter_mut().find(|t| t.id == ev.thread_id) {
                             let seen_ts = match ev.msg_id.as_deref() {
@@ -8380,6 +8466,14 @@ fn detect_windows_os_dark_mode() -> Option<bool> {
 
 /// Advance a thread's local read-point monotonically using visible numeric IDs,
 /// falling back to the last non-empty message ID when no numeric ID exists.
+/// Only messages from the last few minutes pop a banner. Catch-up after the app was closed
+/// (often already read on the phone) still counts as unread but stays quiet.
+pub(crate) fn is_fresh_for_banner(ts: i64) -> bool {
+    const FRESH_MS: i64 = 5 * 60 * 1000;
+    let now_ms = crate::login::unix_now() as i64 * 1000;
+    ts <= 0 || now_ms - crate::clock::normalize_ts_ms(ts) < FRESH_MS
+}
+
 pub(crate) fn advance_thread_read_point(thread: &mut Thread) -> Option<String> {
     let before = thread.unread.last_seen_id.clone();
     thread.unread.read_visible(&thread.messages);

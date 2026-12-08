@@ -1258,6 +1258,30 @@ impl ZaloGuiApp {
                                         }
                                     }
                                 }
+                                if unread_tab_cnt > 0 {
+                                    let read_all = ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(format!("{} Đọc hết", lucide::CHECK_CHECK))
+                                                    .size(12.0)
+                                                    .color(pal.primary_hover),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .on_hover_cursor(CursorIcon::PointingHand)
+                                        .on_hover_text("Đánh dấu tất cả cuộc trò chuyện là đã đọc (cả trên điện thoại)");
+                                    if read_all.clicked() {
+                                        let tids: Vec<String> = self
+                                            .unread_counts
+                                            .iter()
+                                            .filter(|(_, n)| **n > 0)
+                                            .map(|(t, _)| t.clone())
+                                            .collect();
+                                        let n = tids.len();
+                                        self.mark_threads_read(ui.ctx(), &tids, true);
+                                        self.show_toast(format!("{} Đã đọc hết {n} cuộc trò chuyện", lucide::CHECK));
+                                    }
+                                }
                                 // "Phân loại" filter, like Zalo PC's label dropdown.
                                 let mut label_names: Vec<(String, Color32)> = self
                                     .conv_labels

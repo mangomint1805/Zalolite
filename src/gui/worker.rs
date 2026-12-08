@@ -760,6 +760,8 @@ pub enum WorkerCmd {
         is_group: bool,
         last_msg_id: String,
     },
+    /// "Đọc hết": seen markers for many threads, sent one by one so Zalo does not throttle.
+    SendSeenBatch(Vec<(String, bool, String)>),
     SwitchAccount {
         target_uin: String,
     },
@@ -6483,6 +6485,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let _ = crate::chat::send_typing_indicator(&s, &thread_id, is_group).await;
+                            });
+                        }
+                        WorkerCmd::SendSeenBatch(items) => {
+                            let session_clone = session.clone();
+                            tokio::spawn(async move {
+                                for (thread_id, is_group, last_msg_id) in items {
+                                    let s = session_clone.lock().await.clone();
+                                    let _ = crate::chat::send_seen_v2(&s, &thread_id, is_group, &last_msg_id).await;
+                                    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                                }
                             });
                         }
                         WorkerCmd::SendSeen {
