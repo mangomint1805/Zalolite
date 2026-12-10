@@ -7018,8 +7018,8 @@ impl ZaloGuiApp {
                     }
                     if self.in_chat_search_open {
                         let q_low = self.in_chat_search_query.trim().to_lowercase();
-                        let q_folded = fold_vn_search(&q_low);
-                        let match_cnt = if q_low.is_empty() {
+                        let search = super::theme::ChatSearch::parse(&q_low, chrono::Local::now().date_naive());
+                        let match_cnt = if search.is_empty() {
                             0
                         } else {
                             self.threads
@@ -7027,10 +7027,7 @@ impl ZaloGuiApp {
                                 .map(|t| {
                                     t.messages
                                         .iter()
-                                        .filter(|m| {
-                                            matches_vn_query(&m.text, &q_low, &q_folded)
-                                                || matches_vn_query(&m.sender, &q_low, &q_folded)
-                                        })
+                                        .filter(|m| search.matches(&m.text, &m.sender, m.ts))
                                         .count()
                                 })
                                 .unwrap_or(0)
@@ -7091,7 +7088,7 @@ impl ZaloGuiApp {
                                                     .frame(false)
                                                     .clip_text(true)
                                                     .hint_text(
-                                                        "Tìm tin nhắn trong hội thoại này...",
+                                                        "Từ khóa · @người gửi · ngày (15/12, hôm qua)",
                                                     )
                                                     .desired_width(te_w),
                                                 );
@@ -7522,24 +7519,18 @@ impl ZaloGuiApp {
                                             } else {
                                                 String::new()
                                             };
-                                            let in_chat_folded = fold_vn_search(&in_chat_q);
+                                            let in_chat_search = super::theme::ChatSearch::parse(
+                                                &in_chat_q,
+                                                chrono::Local::now().date_naive(),
+                                            );
                                             let visible_indices: Vec<usize> = thread
                                                 .messages
                                                 .iter()
                                                 .enumerate()
                                                 .filter(|(_, m)| {
                                                     (!only_starred || m.is_starred)
-                                                        && (in_chat_q.is_empty()
-                                                            || matches_vn_query(
-                                                                &m.text,
-                                                                &in_chat_q,
-                                                                &in_chat_folded,
-                                                            )
-                                                            || matches_vn_query(
-                                                                &m.sender,
-                                                                &in_chat_q,
-                                                                &in_chat_folded,
-                                                            ))
+                                                        && (in_chat_search.is_empty()
+                                                            || in_chat_search.matches(&m.text, &m.sender, m.ts))
                                                 })
                                                 .map(|(i, _)| i)
                                                 .collect();
@@ -7582,6 +7573,16 @@ impl ZaloGuiApp {
                                             let album_runs = album_run_lengths(&visible_msgs);
                                             super::messages::set_quote_photo_lookup(&thread.id, &thread.messages);
                                             super::messages::set_my_uin(&self.user_uin);
+                                            {
+                                                let mut names: HashMap<String, String> = member_name_by_uid
+                                                    .iter()
+                                                    .map(|(k, v)| (k.clone(), v.clone()))
+                                                    .collect();
+                                                if !thread.is_group {
+                                                    names.insert(thread.id.clone(), thread.name.clone());
+                                                }
+                                                super::messages::set_reactor_names(names);
+                                            }
                                             // Read receipts: message id -> users whose newest read point it is.
                                             let mut seen_by_msg: HashMap<String, Vec<String>> = HashMap::new();
                                             if let Some(points) = self.seen_points.get(&thread.id) {
@@ -7839,6 +7840,47 @@ impl ZaloGuiApp {
                                     }
                                 });
                         });
+
+                    // "N tin chưa đọc" pill: jump to the first unread message of this chat.
+                    if let Some((jt, jmid, jn)) = self.unread_jump.clone() {
+                        if jt != thread_id {
+                            self.unread_jump = None;
+                        } else {
+                            let area = chat_scroll_out.inner_rect;
+                            let label = format!("↑  {jn} tin chưa đọc");
+                            let galley = ui.painter().layout_no_wrap(
+                                label.clone(),
+                                FontId::proportional(12.5),
+                                pal.primary_fg,
+                            );
+                            let size = galley.size() + Vec2::new(26.0, 12.0);
+                            let rect = Rect::from_min_size(
+                                Pos2::new(area.center().x - size.x * 0.5, area.top() + 10.0),
+                                size,
+                            );
+                            let resp = ui.interact(rect, Id::new(("unread_jump", &thread_id)), Sense::click());
+                            ui.painter().rect_filled(
+                                rect,
+                                Rounding::same(size.y * 0.5),
+                                if resp.hovered() { pal.primary_hover } else { pal.primary },
+                            );
+                            ui.painter().galley(
+                                rect.center() - galley.size() * 0.5,
+                                galley,
+                                pal.primary_fg,
+                            );
+                            if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                self.quote_jump = Some(QuoteJump {
+                                    thread_id: thread_id.clone(),
+                                    reference: jmid,
+                                    highlight_until: std::time::Instant::now()
+                                        + std::time::Duration::from_secs(3),
+                                    scroll_pending: true,
+                                });
+                                self.unread_jump = None;
+                            }
+                        }
+                    }
 
                     let max_scroll_offset = (chat_scroll_out.content_size.y
                         - chat_scroll_out.inner_rect.height())
@@ -8133,6 +8175,17 @@ impl ZaloGuiApp {
                                 }
                                 BubbleAction::RemindMessage => {
                                     self.open_remind_picker(&thread_id, &m);
+                                }
+                                BubbleAction::ScheduleReminder if !m.text.trim().is_empty() => {
+                                    let snippet: String = m.text.trim().chars().take(120).collect();
+                                    self.group_admin_ui = super::group_admin::GroupAdminUi::Reminder {
+                                        thread_id: thread_id.clone(),
+                                        is_group,
+                                        title: snippet,
+                                        when: String::new(),
+                                        repeat: 0,
+                                        error: None,
+                                    };
                                 }
                                 BubbleAction::ScheduleReminder => {
                                     let snippet = m.text.trim();
@@ -9409,6 +9462,50 @@ impl ZaloGuiApp {
                                     .clicked()
                                 {
                                     self.schedule_modal_open = !self.schedule_modal_open;
+                                }
+
+                                // Zalo's own reminder and poll (stored on Zalo's server).
+                                let cur = self
+                                    .threads
+                                    .get(self.selected_thread_index)
+                                    .map(|t| (t.id.clone(), t.is_group));
+                                let mut tool = |ui: &mut egui::Ui, icon: &str, tip: &str| -> bool {
+                                    let (r, resp) =
+                                        ui.allocate_exact_size(Vec2::new(30.0, 28.0), Sense::click());
+                                    let hot = resp.hovered();
+                                    if hot {
+                                        ui.painter().rect_filled(r, Rounding::same(6.0), pal.bg_hover);
+                                    }
+                                    ui.painter().text(
+                                        r.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        icon,
+                                        FontId::proportional(16.0),
+                                        if hot { pal.primary_hover } else { pal.text_secondary },
+                                    );
+                                    resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(tip).clicked()
+                                };
+                                if let Some((tid, is_group)) = cur {
+                                    if tool(ui, lucide::BELL, "Tạo nhắc hẹn Zalo (tới giờ cả cuộc trò chuyện được nhắc)") {
+                                        self.group_admin_ui = super::group_admin::GroupAdminUi::Reminder {
+                                            thread_id: tid.clone(),
+                                            is_group,
+                                            title: String::new(),
+                                            when: String::new(),
+                                            repeat: 0,
+                                            error: None,
+                                        };
+                                    }
+                                    if is_group && tool(ui, lucide::CHECK_CHECK, "Tạo bình chọn") {
+                                        self.group_admin_ui = super::group_admin::GroupAdminUi::Poll {
+                                            group_id: tid,
+                                            question: String::new(),
+                                            options: vec![String::new(), String::new()],
+                                            multi: true,
+                                            allow_add: true,
+                                            anonymous: false,
+                                        };
+                                    }
                                 }
                             });
 

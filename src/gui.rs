@@ -1657,6 +1657,9 @@ impl QuoteJump {
     }
 }
 
+/// Unread messages needed before opening a chat offers "jump to first unread".
+const UNREAD_JUMP_MIN: usize = 8;
+
 /// Bubbles rendered per step in the chat view; "Tải thêm tin nhắn cũ" adds another step.
 const CHAT_RENDER_STEP: usize = 150;
 
@@ -2029,6 +2032,8 @@ pub struct ZaloGuiApp {
     sheet_profile_requested: String,
     /// Height the area under the message list actually used last frame (composer + bars).
     measured_composer_h: f32,
+    /// (thread, first unread message id, count) for the "N tin chưa đọc" jump pill.
+    unread_jump: Option<(String, String, usize)>,
     /// Zalolite installs found on a mounted Windows partition, with the scan time.
     win_share_scan: Option<(std::time::Instant, Vec<crate::windows_share::WindowsInstall>)>,
     /// (thread id, message id) whose reaction list is open.
@@ -2525,6 +2530,7 @@ impl ZaloGuiApp {
             forward_selected_ids: Vec::new(),
             forward_note: String::new(),
             win_share_scan: None,
+            unread_jump: None,
             measured_composer_h: 0.0,
             sheet_profile_requested: String::new(),
             mention_profile_sheet: None,
@@ -4042,10 +4048,23 @@ impl ZaloGuiApp {
         let Some(t) = self.threads.get_mut(self.selected_thread_index) else {
             return;
         };
-        let had_unread = self.unread_counts.remove(&tid).is_some();
+        let unread_n = self.unread_counts.remove(&tid).unwrap_or(0);
+        let had_unread = unread_n > 0;
         let had_react = self.reaction_unread_counts.remove(&tid).is_some();
         if !had_unread && !had_react {
             return;
+        }
+        // Opening a busy chat: offer a jump to the first unread message (Zalo's "N tin chưa đọc").
+        if unread_n >= UNREAD_JUMP_MIN {
+            let incoming: Vec<&ChatMessage> = t
+                .messages
+                .iter()
+                .filter(|m| !m.is_outgoing && !m.id.is_empty())
+                .collect();
+            if incoming.len() >= unread_n {
+                let first = incoming[incoming.len() - unread_n];
+                self.unread_jump = Some((tid.clone(), first.id.clone(), unread_n));
+            }
         }
         for m in &t.messages {
             if !m.id.is_empty() {

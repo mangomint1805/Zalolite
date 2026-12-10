@@ -10274,6 +10274,8 @@ impl ZaloGuiApp {
 
         let mut close_sheet = false;
         let mut action_view_profile = false;
+        let mut action_block: Option<bool> = None;
+        let mut action_unfriend = false;
         let mut action_open_dm = false;
         let mut action_call_free = false;
         let mut action_insert_mention = false;
@@ -10477,6 +10479,16 @@ impl ZaloGuiApp {
                         if can_tag && draw_row("Nhắc tên trong nhóm") {
                             action_insert_mention = true;
                         }
+                        if can_dm_or_call && draw_row("Chặn tin nhắn") {
+                            action_block = Some(true);
+                        }
+                        if can_dm_or_call && draw_row("Bỏ chặn") {
+                            action_block = Some(false);
+                        }
+                        let is_friend = self.threads.iter().any(|t| t.id == sheet.uid && !t.is_group);
+                        if can_dm_or_call && is_friend && draw_row("Hủy kết bạn") {
+                            action_unfriend = true;
+                        }
                     });
 
                 ui.add_space(8.0);
@@ -10506,7 +10518,20 @@ impl ZaloGuiApp {
                     });
             });
 
-        if action_view_profile {
+        if let Some(block) = action_block {
+            self.group_admin_ui = super::group_admin::GroupAdminUi::ConfirmBlock {
+                uid: sheet.uid.clone(),
+                name: sheet.name.clone(),
+                block,
+            };
+            close_sheet = true;
+        } else if action_unfriend {
+            self.group_admin_ui = super::group_admin::GroupAdminUi::ConfirmUnfriend {
+                uid: sheet.uid.clone(),
+                name: sheet.name.clone(),
+            };
+            close_sheet = true;
+        } else if action_view_profile {
             let uid = sheet.uid.clone();
             self.feed_modal_open = true;
             self.feed_modal_tab = FeedModalTab::Profile;

@@ -13269,3 +13269,142 @@ pub async fn update_conv_labels(s: &Session, labels: &ConvLabels) -> Result<Conv
     }
     Ok(ConvLabels::from_response(&resp).unwrap_or_else(|| labels.clone()))
 }
+
+// ─── Reminders, polls, block/unfriend (Zalo PC 26.11.20, compact-app-pc) ──────────────────
+
+/// `Nhắc hẹn` repeat modes (`REPEAT_NONE=0`, `REPEAT_DAILY=1`, weekly 2, monthly 3).
+pub const REMINDER_REPEAT_NONE: i32 = 0;
+
+/// Reminder card colour Zalo PC sends: `convertHexColorToNumber("#081C36")`
+/// (`0x081C36 - 0x1000000`).
+pub const REMINDER_COLOR: i64 = 0x081C36 - 0x100_0000;
+
+/// Body of `POST group_board /api/board/topic/createv2` (cmd 12007) for a group reminder:
+/// `TEXT_TOPIC` (0) with a start time, as `createGroupTopicv2` builds it.
+pub fn group_reminder_body(grid: &str, title: &str, start_ms: i64, repeat: i32, imei: &str) -> Value {
+    json!({
+        "grid": board_grid(grid),
+        "type": 0,
+        "color": REMINDER_COLOR,
+        "emoji": "\u{23f0}",
+        "startTime": start_ms,
+        "duration": -1,
+        "params": json!({ "title": title }).to_string(),
+        "repeat": repeat,
+        "src": -1,
+        "imei": imei,
+        "pinAct": 0,
+    })
+}
+
+/// Body of `POST group_board /api/board/oneone/create` (cmd 12429) for a 1-1 reminder:
+/// the topic travels as a JSON string in `objectData` (`createOneOneGroupTopic`).
+pub fn oneone_reminder_body(to_uid: &str, my_uid: &str, title: &str, start_ms: i64, repeat: i32, imei: &str) -> Value {
+    let object = json!({
+        "toUid": to_uid,
+        "type": 0,
+        "color": REMINDER_COLOR,
+        "emoji": "\u{23f0}",
+        "startTime": start_ms,
+        "duration": -1,
+        "params": { "title": title },
+        "needPin": false,
+        "repeat": repeat,
+        "creatorUid": my_uid,
+        "src": -1,
+    });
+    json!({ "objectData": object.to_string(), "imei": imei })
+}
+
+/// Create a Zalo reminder (`Nhắc hẹn`) in a chat. It lives on Zalo's server, so it fires
+/// for everyone in the chat even when this computer is off.
+pub async fn create_reminder(
+    s: &Session,
+    thread_id: &str,
+    is_group: bool,
+    title: &str,
+    start_ms: i64,
+    repeat: i32,
+) -> Result<Value> {
+    let Some(login) = s.login.as_ref() else {
+        anyhow::bail!("chưa đăng nhập");
+    };
+    let (path, body) = if is_group {
+        ("/api/board/topic/createv2", group_reminder_body(thread_id, title, start_ms, repeat, &s.imei))
+    } else {
+        (
+            "/api/board/oneone/create",
+            oneone_reminder_body(thread_id, &login.uin, title, start_ms, repeat, &s.imei),
+        )
+    };
+    let url = format!("{}{path}?{}", crate::endpoints::GROUP_BOARD, s.common_params());
+    board_post_json(s, &url, &body).await
+}
+
+/// Body of `POST group_poll /api/poll/create` (cmd 12080), as the poll editor builds it.
+pub fn create_poll_body(grid: &str, question: &str, options: &[String], multi: bool, allow_add: bool, anonymous: bool, imei: &str) -> Value {
+    json!({
+        "group_id": board_grid(grid),
+        "question": question,
+        "options": options,
+        "allow_multi_choices": multi,
+        "allow_add_new_option": allow_add,
+        "is_anonymous": anonymous,
+        "poll_type": 0,
+        "expired_time": 0,
+        "pinAct": 0,
+        "src": -1,
+        "imei": imei,
+    })
+}
+
+/// Create a poll (`Bình chọn`) in a group.
+pub async fn create_poll(
+    s: &Session,
+    grid: &str,
+    question: &str,
+    options: &[String],
+    multi: bool,
+    allow_add: bool,
+    anonymous: bool,
+) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = create_poll_body(grid, question, options, multi, allow_add, anonymous, &s.imei);
+    let params = s.encoded_params(&body)?;
+    let path = format!("/api/poll/create?{}", s.common_params());
+    let resp = s.post_endpoint_form("group_poll", &path, format!("params={params}")).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    board_reject_nonzero(resp)
+}
+
+fn friend_host(s: &Session) -> String {
+    if s.domains.friend.is_empty() {
+        crate::endpoints::service("friend").unwrap_or("https://tt-friend-wpa.chat.zalo.me").to_string()
+    } else {
+        s.domains.friend.trim_end_matches('/').to_string()
+    }
+}
+
+/// Block (`/api/friend/block`, cmd 11422) or unblock (`/api/friend/unblock`, cmd 11433)
+/// messages from a user (`setBlockFriend`).
+pub async fn set_user_blocked(s: &Session, uid: &str, blocked: bool) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({ "fid": uid.trim_start_matches('g'), "imei": s.imei });
+    let path = if blocked { "/api/friend/block" } else { "/api/friend/unblock" };
+    let url = format!("{}{path}?{}", friend_host(s), s.common_params());
+    board_post_json(s, &url, &body).await
+}
+
+/// Remove a friend (`/api/friend/remove`, cmd 11423, `removeFriend`).
+pub async fn remove_friend(s: &Session, uid: &str) -> Result<Value> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({ "fid": uid, "imei": s.imei });
+    let url = format!("{}/api/friend/remove?{}", friend_host(s), s.common_params());
+    board_post_json(s, &url, &body).await
+}

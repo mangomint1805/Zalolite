@@ -671,6 +671,124 @@ pub(super) fn matches_vn_query(haystack: &str, query_lower: &str, query_folded: 
     !query_folded.is_empty() && fold_vn_search(haystack).contains(query_folded)
 }
 
+/// In-chat search query: `từ khóa @Người gửi 15/12` — keyword, sender and day, in any mix.
+/// A date token (`15/12`, `15/12/2026`, `hôm nay`, `hôm qua`) filters by day; text after `@`
+/// filters by sender; the rest matches the message (or, with no `@`, the sender too).
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(super) struct ChatSearch {
+    text: String,
+    text_folded: String,
+    sender: String,
+    sender_folded: String,
+    day: Option<chrono::NaiveDate>,
+}
+
+impl ChatSearch {
+    pub(super) fn parse(query: &str, today: chrono::NaiveDate) -> Self {
+        use chrono::Datelike;
+        let mut q = query.trim().to_lowercase();
+        let mut day = None;
+        for (word, back) in [("hôm nay", 0), ("hom nay", 0), ("hôm qua", 1), ("hom qua", 1)] {
+            if let Some(i) = q.find(word) {
+                day = today.checked_sub_days(chrono::Days::new(back));
+                q.replace_range(i..i + word.len(), " ");
+                break;
+            }
+        }
+        let mut kept: Vec<&str> = Vec::new();
+        for tok in q.split_whitespace() {
+            let parts: Vec<&str> = tok.split('/').collect();
+            let nums: Option<Vec<i32>> = parts.iter().map(|p| p.parse::<i32>().ok()).collect();
+            match nums.as_deref() {
+                Some([d, m]) if day.is_none() => {
+                    let mut date = chrono::NaiveDate::from_ymd_opt(today.year(), *m as u32, *d as u32);
+                    if date.is_some_and(|dt| dt > today) {
+                        date = chrono::NaiveDate::from_ymd_opt(today.year() - 1, *m as u32, *d as u32);
+                    }
+                    if date.is_some() {
+                        day = date;
+                        continue;
+                    }
+                }
+                Some([d, m, y]) if day.is_none() => {
+                    let y = if *y < 100 { 2000 + *y } else { *y };
+                    if let Some(date) = chrono::NaiveDate::from_ymd_opt(y, *m as u32, *d as u32) {
+                        day = Some(date);
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            kept.push(tok);
+        }
+        let rest = kept.join(" ");
+        let (text, sender) = match rest.split_once('@') {
+            Some((t, sn)) => (t.trim().to_string(), sn.trim().to_string()),
+            None => (rest.trim().to_string(), String::new()),
+        };
+        Self {
+            text_folded: fold_vn_search(&text),
+            sender_folded: fold_vn_search(&sender),
+            text,
+            sender,
+            day,
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.text.is_empty() && self.sender.is_empty() && self.day.is_none()
+    }
+
+    pub(super) fn matches(&self, text: &str, sender: &str, ts_ms: i64) -> bool {
+        if let Some(day) = self.day {
+            let Some(dt) = chrono::DateTime::from_timestamp_millis(crate::clock::normalize_ts_ms(ts_ms)) else {
+                return false;
+            };
+            if dt.with_timezone(&chrono::Local).date_naive() != day {
+                return false;
+            }
+        }
+        if !self.sender.is_empty() && !matches_vn_query(sender, &self.sender, &self.sender_folded) {
+            return false;
+        }
+        if self.text.is_empty() {
+            return true;
+        }
+        matches_vn_query(text, &self.text, &self.text_folded)
+            || (self.sender.is_empty() && matches_vn_query(sender, &self.text, &self.text_folded))
+    }
+}
+
+#[cfg(test)]
+mod chat_search_tests {
+    use super::ChatSearch;
+
+    #[test]
+    fn parses_keyword_sender_and_day() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let s = ChatSearch::parse("bài tập @Ngọc Anh 05/12", today);
+        assert_eq!(s.text, "bài tập");
+        assert_eq!(s.sender, "ngọc anh");
+        assert_eq!(s.day, chrono::NaiveDate::from_ymd_opt(2026, 12, 5));
+        // A future day/month means last year.
+        let s = ChatSearch::parse("25/12", today);
+        assert_eq!(s.day, chrono::NaiveDate::from_ymd_opt(2025, 12, 25));
+        let s = ChatSearch::parse("hôm qua", today);
+        assert_eq!(s.day, chrono::NaiveDate::from_ymd_opt(2026, 12, 9));
+        assert!(s.text.is_empty());
+    }
+
+    #[test]
+    fn matches_with_accents_folded() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 10).unwrap();
+        let s = ChatSearch::parse("bai tap @ngoc", today);
+        assert!(s.matches("Nộp bài tập nha", "Ngọc Anh", 0));
+        assert!(!s.matches("Nộp bài tập nha", "Huyền", 0));
+        let plain = ChatSearch::parse("huyền", today);
+        assert!(plain.matches("ok", "Huyền Trần", 0));
+    }
+}
+
 fn paint_circular_image(
     painter: &egui::Painter,
     center: Pos2,

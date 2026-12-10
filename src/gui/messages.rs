@@ -5692,6 +5692,7 @@ pub(super) fn render_chat_bubble(
                     render_reaction_overlay(ui, fr.response.rect, msg, pal, emoji_textures)
                 };
                 reaction_action
+                    .or_else(|| double_click_heart(ui, fr.response.rect, msg))
                     .or(overlay_action)
                     .or(quote_action)
                     .or(card_action)
@@ -5914,6 +5915,7 @@ pub(super) fn render_chat_bubble(
                     render_reaction_overlay(ui, fr.response.rect, msg, pal, emoji_textures)
                 };
                 reaction_action
+                    .or_else(|| double_click_heart(ui, fr.response.rect, msg))
                     .or(overlay_action)
                     .or(quote_action)
                     .or(sender_action)
@@ -6295,6 +6297,24 @@ fn open_bubble_context_menu(
         d.remove::<Rect>(Id::new(BUBBLE_FLYOUT_RECT_KEY));
     });
     ctx.request_repaint();
+}
+
+/// Double-click a text bubble to drop a ❤️ (or take yours back), like Zalo.
+fn double_click_heart(ui: &egui::Ui, bubble_rect: Rect, msg: &ChatMessage) -> Option<BubbleAction> {
+    if !matches!(msg.kind, crate::message_model::MessageKind::Text | crate::message_model::MessageKind::Link) {
+        return None;
+    }
+    let hit = ui.ctx().input(|i| {
+        i.pointer.button_double_clicked(egui::PointerButton::Primary)
+            && i.pointer
+                .interact_pos()
+                .is_some_and(|p| bubble_rect.contains(p) && ui.clip_rect().contains(p))
+    });
+    if !hit {
+        return None;
+    }
+    let mine_heart = my_reaction(msg).is_some_and(|e| e == "❤️" || e == "/-heart");
+    Some(BubbleAction::React(if mine_heart { crate::chat::CLEAR_REACTION_CODE } else { "❤️" }))
 }
 
 pub(super) fn bubble_context_menu(
@@ -7459,6 +7479,50 @@ thread_local! {
     static MY_UIN: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
 }
 
+thread_local! {
+    /// uid -> display name for the open chat, so the reaction tooltip can name reactors.
+    static REACTOR_NAMES: std::cell::RefCell<HashMap<String, String>> =
+        std::cell::RefCell::new(HashMap::new());
+}
+
+/// Names for the open chat's members (set by the workspace before drawing messages).
+pub(super) fn set_reactor_names(names: HashMap<String, String>) {
+    REACTOR_NAMES.with(|c| *c.borrow_mut() = names);
+}
+
+/// (name, emoji) for everyone who reacted, own reaction first, as Zalo's hover list.
+fn reactor_rows(msg: &ChatMessage) -> Vec<(String, String)> {
+    let me = MY_UIN.with(|c| c.borrow().clone());
+    let mut rows: Vec<(bool, String, String)> = Vec::new();
+    REACTOR_NAMES.with(|names| {
+        let names = names.borrow();
+        for sum in msg.reaction_summaries.iter().filter(|s| s.count > 0) {
+            let mut ids: Vec<&String> = sum.reactor_ids.iter().collect();
+            for k in sum.reactor_counts.keys() {
+                if !ids.contains(&k) {
+                    ids.push(k);
+                }
+            }
+            for id in ids {
+                if rows.iter().any(|(_, _, e)| e == &format!("{id}|{}", sum.emoji)) {
+                    continue;
+                }
+                let is_me = !me.is_empty() && *id == me;
+                let name = if is_me {
+                    "Bạn".to_string()
+                } else {
+                    names.get(id).cloned().unwrap_or_else(|| "Thành viên".to_string())
+                };
+                rows.push((is_me, name, format!("{id}|{}", sum.emoji)));
+            }
+        }
+    });
+    rows.sort_by_key(|(is_me, name, _)| (!*is_me, name.to_lowercase()));
+    rows.into_iter()
+        .map(|(_, name, key)| (name, key.split_once('|').map(|(_, e)| e.to_string()).unwrap_or_default()))
+        .collect()
+}
+
 pub(super) fn set_my_uin(uin: &str) {
     MY_UIN.with(|c| {
         if c.borrow().as_str() != uin {
@@ -7682,6 +7746,33 @@ pub(super) fn render_reaction_overlay(
         .interact(pill, Id::new(("react_pill", &msg.id, msg.ts)), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_ui(|ui| {
+            let rows = reactor_rows(msg);
+            if !rows.is_empty() {
+                // Who reacted, like Zalo's hover list (names come from the open chat).
+                ui.set_max_width(240.0);
+                const MAX_ROWS: usize = 12;
+                for (name, emoji) in rows.iter().take(MAX_ROWS) {
+                    ui.horizontal(|ui| {
+                        match emoji_textures.get(emoji_to_tex_key(emoji)) {
+                            Some(tex) => {
+                                ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(16.0)));
+                            }
+                            None => {
+                                ui.label(RichText::new(emoji).size(13.0));
+                            }
+                        }
+                        ui.label(RichText::new(name).size(12.5));
+                    });
+                }
+                if rows.len() > MAX_ROWS {
+                    ui.label(
+                        RichText::new(format!("và {} người khác · bấm để xem tất cả", rows.len() - MAX_ROWS))
+                            .size(11.5)
+                            .weak(),
+                    );
+                }
+                return;
+            }
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(10.0, 0.0);
                 for (emoji, count) in &items {
