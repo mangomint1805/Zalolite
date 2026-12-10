@@ -1267,6 +1267,30 @@ pub fn emoji_to_tex_key(emoji: &str) -> &'static str {
 
 pub(super) const APP_ICON_PNG: &[u8] = include_bytes!("../assets/app_icon.png");
 
+/// Linux: the in-app updater only swaps the binary, so refresh the menu icon that
+/// `install.sh` copied when this build ships a different one.
+pub fn refresh_linux_desktop_icon() {
+    #[cfg(target_os = "linux")]
+    {
+        let Some(home) = std::env::var_os("HOME") else { return };
+        let path = std::path::Path::new(&home)
+            .join(".local/share/icons/hicolor/256x256/apps/zalolite.png");
+        if !path.is_file() {
+            return;
+        }
+        if std::fs::read(&path).is_ok_and(|cur| cur != APP_ICON_PNG)
+            && std::fs::write(&path, APP_ICON_PNG).is_ok()
+        {
+            let _ = std::process::Command::new("gtk-update-icon-cache")
+                .args(["-q", "-f"])
+                .arg(std::path::Path::new(&home).join(".local/share/icons/hicolor"))
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn();
+        }
+    }
+}
+
 /// Decode the embedded 256x256 RGBA application icon for the OS window/taskbar (`ViewportBuilder::with_icon`).
 pub fn load_app_icon() -> Option<egui::IconData> {
     let img = image::load_from_memory(APP_ICON_PNG).ok()?.into_rgba8();

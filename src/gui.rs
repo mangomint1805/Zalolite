@@ -46,7 +46,7 @@ use messages::*;
 use poll_card::*;
 use stickers::*;
 use theme::*;
-pub use theme::{emoji_to_tex_key, load_app_icon, lucide, REACTION_LIST};
+pub use theme::{emoji_to_tex_key, load_app_icon, lucide, refresh_linux_desktop_icon, REACTION_LIST};
 pub use worker::WorkerCmd;
 #[cfg(windows)]
 pub use worker::{
