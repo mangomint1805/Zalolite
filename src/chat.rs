@@ -5471,6 +5471,23 @@ pub(crate) fn quote_target(
     }
 }
 
+/// Zalo voice-message CDN URLs (`https://voice-aac-dl.zdn.vn/<uid>/<hash>`, `.aac`/`.amr`
+/// files). Must be checked before the loose video URL heuristics, or a voice note from the
+/// phone sync shows up as a "Video" link card.
+pub fn is_zalo_voice_url(url: &str) -> bool {
+    let l = url.trim().to_ascii_lowercase();
+    let host = l
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .split('/')
+        .next()
+        .unwrap_or("");
+    host.starts_with("voice-") || host.contains(".voice.") || {
+        let path = l.split(['?', '#']).next().unwrap_or("");
+        path.ends_with(".aac") || path.ends_with(".amr")
+    }
+}
+
 fn is_video_url_like(url: &str) -> bool {
     let l = url.trim().to_ascii_lowercase();
     (l.starts_with("http://") || l.starts_with("https://"))

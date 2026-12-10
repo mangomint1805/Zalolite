@@ -3516,6 +3516,13 @@ pub(super) fn classify_attachment(msg: &crate::chat::ChatMessage) -> Option<Atta
         return None;
     }
     let trimmed = strip_recall_prefix(&msg.text);
+    if msg
+        .link_url
+        .as_deref()
+        .is_some_and(crate::chat::is_zalo_voice_url)
+    {
+        return Some(AttachmentKind::Voice);
+    }
     let is_video = msg.kind == crate::message_model::MessageKind::Video
         || msg.link_src.as_deref() == Some("Video Zalo")
         || trimmed.starts_with("[Video]")
@@ -3627,7 +3634,21 @@ fn render_attachment_card(
             failed_stickers,
         ),
         AttachmentKind::Voice | AttachmentKind::Audio => {
-            render_voice_card(ui, msg, kind, file_name, text_col, pal, max_text_width)
+            // Voice notes have no file name ("Video"/hash); give the player a real extension.
+            let has_audio_ext = file_name
+                .rsplit_once('.')
+                .is_some_and(|(_, e)| matches!(e.to_ascii_lowercase().as_str(), "aac" | "amr" | "m4a" | "mp3" | "ogg" | "opus" | "wav"));
+            let voice_name = if has_audio_ext {
+                file_name.to_string()
+            } else {
+                let ext = msg
+                    .link_url
+                    .as_deref()
+                    .filter(|u| u.to_ascii_lowercase().contains(".amr"))
+                    .map_or("aac", |_| "amr");
+                format!("tin-nhan-thoai-{}.{ext}", msg.id.trim_start_matches('-'))
+            };
+            render_voice_card(ui, msg, kind, &voice_name, text_col, pal, max_text_width)
         }
         _ => render_doc_card(
             ui,
@@ -4587,7 +4608,10 @@ pub(super) fn is_zalo_file_or_video_message(msg: &ChatMessage) -> bool {
         || trimmed.starts_with("[Tin nhắn thoại]")
         || msg.link_url.as_deref().is_some_and(|u| {
             let l = u.to_ascii_lowercase();
-            l.contains("/renewmedia") || l.contains("video-") || l.contains(".dlmd.me")
+            l.contains("/renewmedia")
+                || l.contains("video-")
+                || l.contains(".dlmd.me")
+                || crate::chat::is_zalo_voice_url(u)
         })
 }
 
@@ -7865,6 +7889,21 @@ pub(super) fn render_reactions(
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+
+    #[test]
+    fn phone_synced_voice_note_is_voice_not_video() {
+        let msg = ChatMessage {
+            id: "1".into(),
+            text: "[Video]".into(),
+            link_title: Some("Video".into()),
+            link_src: Some("Video Zalo".into()),
+            link_url: Some("https://voice-aac-dl.zdn.vn/6435372291057112482/d2854182fd6b1f35467a".into()),
+            ..Default::default()
+        };
+        assert!(is_zalo_file_or_video_message(&msg));
+        assert_eq!(classify_attachment(&msg), Some(AttachmentKind::Voice));
+        assert!(!crate::chat::is_zalo_voice_url("https://video-dl.zdn.vn/a/b.mp4"));
+    }
 
     #[test]
     fn doc_preview_card_shows_limit_error_and_opens_next_document() {
