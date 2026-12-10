@@ -6323,7 +6323,7 @@ pub(super) fn bubble_context_menu(
             i.time,
         )
     });
-    let in_bubble = pointer_pos.map_or(false, |p| bubble.rect.contains(p));
+    let in_bubble = pointer_pos.is_some_and(|p| bubble.rect.contains(p) && ui.clip_rect().contains(p));
 
     if in_bubble && secondary_clicked {
         let click_pos = pointer_pos.unwrap_or(bubble.rect.left_top());
@@ -7270,9 +7270,16 @@ pub(super) fn render_hover_reaction_bar(
     let pointer_hits_chat_or_bar = top_layer.is_none_or(|l| {
         l == ui.layer_id() || l == bar_layer_id || l == corner_layer_id || l == picker_layer_id
     });
-    let in_hover_zone =
-        pointer_hits_chat_or_bar && pointer_pos.is_some_and(|p| hover_zone.contains(p));
-    let in_bubble = pointer_hits_chat
+    // Bubbles scrolled under the chat header / title bar are clipped but keep their rects:
+    // without this, hovering the close or call buttons popped a hidden message's reactions.
+    let on_own_overlay = top_layer
+        .is_some_and(|l| l == bar_layer_id || l == corner_layer_id || l == picker_layer_id);
+    let in_view = on_own_overlay || pointer_pos.is_some_and(|p| ui.clip_rect().contains(p));
+    let in_hover_zone = in_view
+        && pointer_hits_chat_or_bar
+        && pointer_pos.is_some_and(|p| hover_zone.contains(p));
+    let in_bubble = in_view
+        && pointer_hits_chat
         && pointer_pos.is_some_and(|p| bubble_rect.expand2(Vec2::new(4.0, 4.0)).contains(p));
 
     // Active hover state: (message key, bar rect, frame it was last shown). The bar floats over the
