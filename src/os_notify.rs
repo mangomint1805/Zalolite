@@ -125,7 +125,69 @@ fn dispatch(title: &str, body: &str, linux_icon: &str, mac_sound: Option<&str>) 
 /// Post a generic chat OS banner (no bundled sound; sound goes through
 /// [`play_notification_sound`] so the settings toggle stays authoritative).
 pub fn notify(title: &str, body: &str) {
-    dispatch(title, body, "dialog-information", None);
+    if let Some(extra) = rate_limit_take() {
+        if extra > 0 {
+            let body = format!("{body}\n(+{extra} thông báo khác)");
+            dispatch(title, &body, "dialog-information", None);
+        } else {
+            dispatch(title, body, "dialog-information", None);
+        }
+    }
+}
+
+/// Banner budget: at most `BURST` banners per `WINDOW_SECS`, none in the first seconds
+/// after launch (catch-up). Dropped banners are counted and mentioned on the next one
+/// shown, so a reconnect or app start can never paint the screen with dozens of popups.
+const BURST: u32 = 4;
+const WINDOW_SECS: u64 = 20;
+const STARTUP_QUIET_SECS: u64 = 15;
+
+struct Budget {
+    started: std::time::Instant,
+    window_start: Option<std::time::Instant>,
+    used: u32,
+    dropped: u32,
+}
+
+static BUDGET: std::sync::Mutex<Option<Budget>> = std::sync::Mutex::new(None);
+
+fn new_budget(now: std::time::Instant) -> Budget {
+    Budget { started: now, window_start: None, used: 0, dropped: 0 }
+}
+
+/// Call once at app start so the quiet period counts from launch.
+pub fn start_quiet_period() {
+    if let Ok(mut b) = BUDGET.lock() {
+        if b.is_none() {
+            *b = Some(new_budget(std::time::Instant::now()));
+        }
+    }
+}
+
+/// `Some(dropped_before)` when a banner may be shown now; `None` when it is dropped.
+fn rate_limit_take() -> Option<u32> {
+    let Ok(mut guard) = BUDGET.lock() else {
+        return Some(0);
+    };
+    let now = std::time::Instant::now();
+    let b = guard.get_or_insert_with(|| new_budget(now));
+    if now.duration_since(b.started).as_secs() < STARTUP_QUIET_SECS {
+        b.dropped += 1;
+        return None;
+    }
+    let fresh_window = b
+        .window_start
+        .is_none_or(|w| now.duration_since(w).as_secs() >= WINDOW_SECS);
+    if fresh_window {
+        b.window_start = Some(now);
+        b.used = 0;
+    }
+    if b.used >= BURST {
+        b.dropped += 1;
+        return None;
+    }
+    b.used += 1;
+    Some(std::mem::take(&mut b.dropped))
 }
 
 /// Post the updater banner, preserving its historical `Glass` sound on macOS.

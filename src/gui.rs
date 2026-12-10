@@ -5109,7 +5109,12 @@ impl ZaloGuiApp {
                     }
                     let banner_state = self.reaction_banner_mark.1.clone();
                     for ev in &accepted {
-                        if ev.r_type < 0 || ev.historical || banner_state.is_done(ev) {
+                        if ev.r_type < 0
+                            || ev.historical
+                            || banner_state.is_done(ev)
+                            // Reactions replayed after the app was closed: count, don't pop.
+                            || !is_fresh_for_banner(ev.ts)
+                        {
                             continue;
                         }
                         if ev.sender_id.is_empty() || ev.sender_id == my_uid {
@@ -5280,12 +5285,10 @@ impl ZaloGuiApp {
                                     ctx.request_repaint();
                                 }
                                 #[cfg(not(target_os = "windows"))]
-                                for (title, body) in reaction_os_notify_payloads(
+                                crate::os_notify::notify_chat_batch(&reaction_os_notify_payloads(
                                     self.should_mask_notifications(),
                                     &masked_reactions,
-                                ) {
-                                    crate::os_notify::notify(&title, &body);
-                                }
+                                ));
                             }
                         }
                         if reactions_sound_on {

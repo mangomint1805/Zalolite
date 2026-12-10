@@ -423,6 +423,7 @@ fn main() -> Result<()> {
         let app_session = s;
         // Borrowed, not moved: the guard (and its lock) must outlive the creator closure.
         let show_target = instance_guard.as_mut();
+        zalo_rust::os_notify::start_quiet_period();
         let res = eframe::run_native(
             "ctdozlite",
             native_options,
