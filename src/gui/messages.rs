@@ -2701,118 +2701,108 @@ pub(super) fn render_message_body(
         ui.add_space(4.0);
     }
 
-    // 2. Optional compact thumbnail directly inside the bubble (no nested card box)
-    if let Some(thumb_url) = msg.link_thumb.as_deref().filter(|u| !u.is_empty()) {
-        let key = crate::gui::thumb_cache_key(thumb_url);
-        let is_remote = thumb_url.starts_with("http://") || thumb_url.starts_with("https://");
-        if is_remote {
-            crate::gui::queue_sticker_fetch(
-                sticker_textures,
-                loading_stickers,
-                failed_stickers,
-                key.clone(),
-                thumb_url.to_string(),
-            );
-        }
-        let box_size = link_thumb_box_size(max_text_width);
-        if let Some(tex) = sticker_textures.get(&key) {
-            crate::gui::mark_texture_used(&key);
-            let [tw, th] = tex.size();
-            let img = egui::Image::new(tex)
-                .uv(cover_uv_for(tw as f32, th as f32, box_size.x / box_size.y))
-                .fit_to_exact_size(box_size)
-                .maintain_aspect_ratio(false)
-                .rounding(Rounding::same(6.0))
-                .sense(Sense::click());
-            if ui
-                .add(img)
-                .on_hover_cursor(CursorIcon::PointingHand)
-                .on_hover_text(&url)
-                .clicked()
-            {
-                let _ = open_external_url(&url);
+    // 2. Link preview as one framed card, like Zalo PC: thumbnail, bold title, short
+    //    description and the site name. The long raw URL is not repeated (it is already in
+    //    the text, and the card opens it); right-click copies it.
+    let card_fill = if pal.is_dark {
+        Color32::from_white_alpha(10)
+    } else {
+        Color32::from_black_alpha(12)
+    };
+    let card_w = (max_text_width).clamp(160.0, 340.0);
+    let card = egui::Frame::none()
+        .fill(card_fill)
+        .rounding(Rounding::same(10.0))
+        .inner_margin(Margin::same(8.0))
+        .show(ui, |ui| {
+            ui.set_width(card_w - 16.0);
+            if let Some(thumb_url) = msg.link_thumb.as_deref().filter(|u| !u.is_empty()) {
+                let key = crate::gui::thumb_cache_key(thumb_url);
+                let is_remote = thumb_url.starts_with("http://") || thumb_url.starts_with("https://");
+                if is_remote {
+                    crate::gui::queue_sticker_fetch(
+                        sticker_textures,
+                        loading_stickers,
+                        failed_stickers,
+                        key.clone(),
+                        thumb_url.to_string(),
+                    );
+                }
+                let box_size = Vec2::new(card_w - 16.0, ((card_w - 16.0) * 0.52).min(170.0));
+                if let Some(tex) = sticker_textures.get(&key) {
+                    crate::gui::mark_texture_used(&key);
+                    let [tw, th] = tex.size();
+                    ui.add(
+                        egui::Image::new(tex)
+                            .uv(cover_uv_for(tw as f32, th as f32, box_size.x / box_size.y))
+                            .fit_to_exact_size(box_size)
+                            .maintain_aspect_ratio(false)
+                            .rounding(Rounding::same(6.0)),
+                    );
+                    ui.add_space(6.0);
+                } else if is_remote && !failed_stickers.contains_key(&key) {
+                    let (rect, _) = ui.allocate_exact_size(box_size, Sense::hover());
+                    ui.painter()
+                        .rect_filled(rect, Rounding::same(6.0), text_col.linear_multiply(0.06));
+                    ui.add_space(6.0);
+                }
             }
-            ui.add_space(5.0);
-        } else if is_remote && !failed_stickers.contains_key(&key) {
-            let (rect, _) = ui.allocate_exact_size(box_size, Sense::hover());
-            ui.painter()
-                .rect_filled(rect, Rounding::same(6.0), text_col.linear_multiply(0.06));
-            ui.add_space(5.0);
-        }
-    }
-
-    // 3. Bold Title (exact Zalo PC style: no globe icon, no vertical accent bar, no nested border)
-    let header_title = msg
-        .link_title
-        .as_deref()
-        .map(str::trim)
-        .filter(|t| !t.is_empty() && *t != domain)
-        .unwrap_or_else(|| {
-            url.strip_prefix("https://")
-                .or_else(|| url.strip_prefix("http://"))
-                .unwrap_or(&url)
-        });
-    let title_resp = ui
-        .add(
-            egui::Label::new(
-                RichText::new(truncate_chars(header_title, 95))
-                    .size(13.8)
-                    .color(text_col)
-                    .strong(),
-            )
-            .wrap()
-            .sense(Sense::click()),
-        )
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text(&url);
-    if title_resp.clicked() {
-        let _ = open_external_url(&url);
-    }
-
-    // 4. Optional short description (only if concise and distinct)
-    let desc_opt = msg
-        .link_desc
-        .as_deref()
-        .map(str::trim)
-        .filter(|d| !d.is_empty() && *d != header_title && *d != url && caption.is_empty());
-    if let Some(desc) = desc_opt {
-        ui.add_space(2.0);
-        let d_resp = ui
-            .add(
+            let header_title = msg
+                .link_title
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty() && *t != domain)
+                .map(str::to_string)
+                .unwrap_or_else(|| clean_display_url(&url, 70));
+            ui.add(
                 egui::Label::new(
-                    RichText::new(truncate_chars(desc, 110))
-                        .size(12.3)
-                        .color(meta_col),
+                    RichText::new(truncate_chars(&header_title, 90))
+                        .font(FontId::new(13.6, crate::gui::theme::font_family_semibold()))
+                        .color(text_col),
                 )
-                .wrap()
-                .sense(Sense::click()),
-            )
-            .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text(&url);
-        if d_resp.clicked() {
-            let _ = open_external_url(&url);
-        }
-    }
-
-    // 5. URL rút gọn click được + domain (#111: trước đây chỉ hiện domain,
-    //    user không thấy/không copy được link gốc).
-    ui.add_space(2.5);
-    let url_line = format!("{} · {}", clean_display_url(&url, 60), domain);
-    let dom_resp = ui
-        .add(
-            egui::Label::new(RichText::new(&url_line).size(12.6).color(link_col))
-                .wrap()
-                .sense(Sense::click()),
-        )
+                .wrap(),
+            );
+            if let Some(desc) = msg
+                .link_desc
+                .as_deref()
+                .map(str::trim)
+                .filter(|d| !d.is_empty() && *d != header_title && *d != url)
+            {
+                ui.add_space(2.0);
+                ui.add(
+                    egui::Label::new(RichText::new(truncate_chars(desc, 100)).size(12.2).color(meta_col))
+                        .wrap(),
+                );
+            }
+            ui.add_space(3.0);
+            ui.label(
+                RichText::new(format!("{}  {domain}", lucide::LINK))
+                    .size(11.8)
+                    .color(link_col),
+            );
+        });
+    let card_resp = ui
+        .interact(card.response.rect, Id::new(("link_card", &msg.id, &url)), Sense::click())
         .on_hover_cursor(CursorIcon::PointingHand)
         .on_hover_text(&url);
-    if dom_resp.clicked() {
+    if card_resp.hovered() {
+        ui.painter().rect_stroke(
+            card.response.rect,
+            Rounding::same(10.0),
+            Stroke::new(1.0_f32, link_col.linear_multiply(0.6)),
+        );
+    }
+    if card_resp.clicked() {
         let _ = open_external_url(&url);
     }
-    dom_resp.context_menu(|ui| {
+    card_resp.context_menu(|ui| {
         style_context_menu(ui, pal, 164.0);
         if context_menu_item(ui, Some(lucide::COPY), "Sao chép liên kết", pal, false).clicked() {
             ui.ctx().copy_text(url.clone());
+            ui.close_menu();
+        }
+        if context_menu_item(ui, Some(lucide::LINK), "Mở liên kết", pal, false).clicked() {
+            let _ = open_external_url(&url);
             ui.close_menu();
         }
     });
