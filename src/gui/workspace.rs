@@ -8455,6 +8455,46 @@ impl ZaloGuiApp {
                     }
 
                     let bottom_start_y = ui.cursor().top();
+                    // Attachment upload progress, Zalo-style bar above the composer.
+                    let upload = crate::chat::UPLOAD_PROGRESS.lock().ok().and_then(|p| p.clone());
+                    if let Some(up) = upload {
+                        let frac = if up.total > 0 { up.sent as f32 / up.total as f32 } else { 0.0 };
+                        let mb = |b: u64| b as f64 / 1_048_576.0;
+                        let of = if up.count > 1 { format!(" ({}/{})", up.index, up.count) } else { String::new() };
+                        let (label, bar) = match up.stage {
+                            crate::chat::UploadStage::Uploading => (
+                                format!(
+                                    "Đang tải lên \"{}\"{of} · {:.0}% · {:.1}/{:.1} MB",
+                                    truncate_chars(&up.file_name, 40),
+                                    frac * 100.0,
+                                    mb(up.sent),
+                                    mb(up.total)
+                                ),
+                                frac,
+                            ),
+                            crate::chat::UploadStage::Processing => (
+                                format!("Zalo đang xử lý \"{}\"{of}…", truncate_chars(&up.file_name, 40)),
+                                1.0,
+                            ),
+                            crate::chat::UploadStage::Sending => (
+                                format!("Đang gửi \"{}\"{of}…", truncate_chars(&up.file_name, 40)),
+                                1.0,
+                            ),
+                        };
+                        egui::Frame::none()
+                            .fill(pal.bg_sidebar)
+                            .inner_margin(Margin::symmetric(14.0, 6.0))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new(label).size(12.0).color(pal.text_secondary));
+                                ui.add(
+                                    egui::ProgressBar::new(bar)
+                                        .desired_height(6.0)
+                                        .fill(pal.primary)
+                                        .animate(up.stage != crate::chat::UploadStage::Uploading),
+                                );
+                            });
+                        ctx.request_repaint_after(std::time::Duration::from_millis(200));
+                    }
                     if posting_restricted {
                         egui::Frame::none()
                             .fill(pal.bg_sidebar)

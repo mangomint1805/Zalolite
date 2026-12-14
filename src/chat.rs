@@ -3349,6 +3349,36 @@ pub async fn send_attachment_ext(
 /// # Errors
 /// Returns an error when not logged in, the file is unreadable or empty, or every upload
 /// and send path fails.
+/// What an attachment send is doing now; the GUI draws it as a progress bar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UploadStage {
+    Uploading,
+    /// Uploaded; waiting for Zalo's `file_done` (the file's CDN URL).
+    Processing,
+    Sending,
+}
+
+#[derive(Debug, Clone)]
+pub struct UploadProgress {
+    pub file_name: String,
+    pub sent: u64,
+    pub total: u64,
+    pub stage: UploadStage,
+    /// 1-based position in a multi-file send, and how many files it has.
+    pub index: usize,
+    pub count: usize,
+}
+
+/// Progress of the attachment being sent (one at a time; sends are sequential).
+pub static UPLOAD_PROGRESS: std::sync::Mutex<Option<UploadProgress>> = std::sync::Mutex::new(None);
+
+fn update_upload_progress(file_name: &str, sent: u64, total: u64, stage: UploadStage) {
+    if let Ok(mut p) = UPLOAD_PROGRESS.lock() {
+        let (index, count) = p.as_ref().map_or((1, 1), |p| (p.index, p.count));
+        *p = Some(UploadProgress { file_name: file_name.to_string(), sent, total, stage, index, count });
+    }
+}
+
 pub async fn send_attachment_in_layout(
     s: &Session,
     to_id: &str,
@@ -3400,6 +3430,8 @@ pub async fn send_attachment_in_layout(
     let chunk_size: usize = 1_048_576;
     let total_chunks = total_size.div_ceil(chunk_size as u64).max(1);
     let target_type = if is_group { 11 } else { 2 };
+    let mut uploaded: u64 = 0;
+    update_upload_progress(&file_name, 0, total_size, UploadStage::Uploading);
 
     if is_image {
         let (width, height) = image::image_dimensions(file_path).unwrap_or((800, 600));
@@ -3446,7 +3478,10 @@ pub async fn send_attachment_in_layout(
                 .post_multipart(&url, "chunkContent", &file_name, mime, &chunk_buf)
                 .await?;
             last_up_dec = s.maybe_decrypt(up_raw, s.session_key_bytes()).await;
+            uploaded += read_len as u64;
+            update_upload_progress(&file_name, uploaded, total_size, UploadStage::Uploading);
         }
+        update_upload_progress(&file_name, total_size, total_size, UploadStage::Sending);
 
         let data_node = last_up_dec.get("data").unwrap_or(&last_up_dec);
         let photo_id = pick_str(data_node, &["photoId", "clientFileId"]);
@@ -3683,6 +3718,8 @@ pub async fn send_attachment_in_layout(
             .await
             .map_err(|e| anyhow::anyhow!("tải lên phần {chunk_id}/{total_chunks} thất bại: {e}"))?;
         last_up_dec = s.maybe_decrypt(up_raw, s.session_key_bytes()).await;
+        uploaded += read_len as u64;
+        update_upload_progress(&file_name, uploaded, total_size, UploadStage::Uploading);
         if let Some(code) = last_up_dec.get("error_code").and_then(Value::as_i64) {
             if code != 0 {
                 let msg = last_up_dec
@@ -3701,17 +3738,33 @@ pub async fn send_attachment_in_layout(
         .cloned()
         .unwrap_or_else(|| json!(client_id));
     let mut file_url = pick_str(data_node, &["fileUrl", "url", "normalUrl"]).unwrap_or_default();
-    if file_url.is_empty() && FILE_DONE_LISTENER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+    if file_url.is_empty() {
+        // Always wait for `file_done`: the listener flag is only set after the first control
+        // frame, and skipping the wait sent messages with an empty fileUrl that nobody could
+        // open. Without a live listener the wait is shorter.
+        update_upload_progress(&file_name, total_size, total_size, UploadStage::Processing);
+        let timeout = if FILE_DONE_LISTENER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            FILE_DONE_TIMEOUT
+        } else {
+            std::time::Duration::from_secs(45)
+        };
         if let Some(fid) = file_id.as_deref() {
-            match wait_for_file_done(fid, FILE_DONE_TIMEOUT).await {
+            match wait_for_file_done(fid, timeout).await {
                 Some(url) => file_url = url,
-                None => crate::logger::log_error(
-                    "chat::send_attachment",
-                    &format!("no file_done event for fileId {fid} within {FILE_DONE_TIMEOUT:?}"),
-                ),
+                None => {
+                    crate::logger::log_error(
+                        "chat::send_attachment",
+                        &format!("no file_done event for fileId {fid} within {timeout:?}"),
+                    );
+                    anyhow::bail!(
+                        "Zalo chưa xử lý xong file sau {} giây, chưa gửi để tránh file hỏng. Thử gửi lại nha",
+                        timeout.as_secs()
+                    );
+                }
             }
         }
     }
+    update_upload_progress(&file_name, total_size, total_size, UploadStage::Sending);
 
     if is_video && !file_url.is_empty() {
         let (duration_ms, vid_w, vid_h) = probe_video_metadata(file_path);
@@ -3999,20 +4052,25 @@ pub async fn send_voice_message(
         .and_then(|d| pick_str(d, &["fileUrl", "url", "normalUrl", "href"]))
         .unwrap_or_default()
         .is_empty();
-    if need_url && FILE_DONE_LISTENER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+    if need_url {
+        let timeout = if FILE_DONE_LISTENER_ACTIVE.load(std::sync::atomic::Ordering::Relaxed) {
+            FILE_DONE_TIMEOUT
+        } else {
+            std::time::Duration::from_secs(45)
+        };
         let fid = send_resp
             .get("data")
             .and_then(|d| pick_str(d, &["fileId"]).filter(|id| id != "-1"))
             .unwrap_or_default();
         if !fid.is_empty() {
-            if let Some(url) = wait_for_file_done(&fid, FILE_DONE_TIMEOUT).await {
+            if let Some(url) = wait_for_file_done(&fid, timeout).await {
                 if let Some(obj) = send_resp.get_mut("data").and_then(Value::as_object_mut) {
                     obj.insert("fileUrl".into(), Value::String(url));
                 }
             } else {
                 crate::logger::log_error(
                     "chat::send_voice",
-                    &format!("no file_done event for fileId {fid} within {FILE_DONE_TIMEOUT:?}"),
+                    &format!("no file_done event for fileId {fid} within {timeout:?}"),
                 );
             }
         }

@@ -4404,6 +4404,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
                                                 thread_id: to_id,
                                                 msg,
+                                                local_path: None,
                                             });
                                             ctx_clone.request_repaint();
                                             return;
@@ -4573,6 +4574,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
                                                 thread_id: target_id.clone(),
                                                 msg: out_msg,
+                                                local_path: None,
                                             });
                                         } else {
                                             let clean_text = if let Some(stripped) = msg.text.strip_prefix("[Đã thu hồi] ") {
@@ -5539,6 +5541,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     )));
                                     ctx_clone.request_repaint();
 
+                                    if let Ok(mut p) = crate::chat::UPLOAD_PROGRESS.lock() {
+                                        *p = Some(crate::chat::UploadProgress {
+                                            file_name: fname.clone(),
+                                            sent: 0,
+                                            total: std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0),
+                                            stage: crate::chat::UploadStage::Uploading,
+                                            index: idx + 1,
+                                            count: total,
+                                        });
+                                    }
                                     let item_caption =
                                         if Some(idx) == caption_idx { caption.as_str() } else { "" };
                                     let s = session_clone.lock().await.clone();
@@ -5560,6 +5572,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
                                                 thread_id: to_id.clone(),
                                                 msg: cm,
+                                                local_path: Some(path.to_string_lossy().into_owned()),
                                             });
                                         }
                                         Err(e) => {
@@ -5574,6 +5587,10 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     }
                                     ctx_clone.request_repaint();
                                 }
+                                if let Ok(mut p) = crate::chat::UPLOAD_PROGRESS.lock() {
+                                    *p = None;
+                                }
+                                ctx_clone.request_repaint();
                                 if caption_idx.is_none() && !caption.trim().is_empty() {
                                     let s = session_clone.lock().await.clone();
                                     let client_id = crate::chat::next_client_message_id();
@@ -5659,6 +5676,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
                                             thread_id: to_id,
                                             msg: cm,
+                                            local_path: None,
                                         });
                                         cleanup();
                                     }

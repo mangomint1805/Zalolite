@@ -785,6 +785,8 @@ pub enum GuiEvent {
     AttachmentSent {
         thread_id: String,
         msg: ChatMessage,
+        /// The file just sent from this computer, so "Mở" opens it without downloading.
+        local_path: Option<String>,
     },
     /// Files resolved by a picker, paste or drop, ready to join the composer queue.
     AttachmentsPrepared(attachments::PreparedBatch),
@@ -4950,7 +4952,10 @@ impl ZaloGuiApp {
                     }
                     self.status_msg = format!("Đã gửi nhãn dán lúc {}", crate::ui::clock());
                 }
-                GuiEvent::AttachmentSent { thread_id, msg } => {
+                GuiEvent::AttachmentSent { thread_id, msg, local_path } => {
+                    if let (Some(url), Some(path)) = (msg.link_url.as_deref(), local_path.as_deref()) {
+                        messages::remember_local_file(url, path);
+                    }
                     if let Some(t) = self.threads.iter_mut().find(|t| t.id == thread_id) {
                         t.preview = msg.text.clone();
                         t.time = msg.time.clone();
