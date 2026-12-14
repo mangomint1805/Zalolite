@@ -2689,17 +2689,48 @@ pub(super) fn render_message_body(
         }
     }
 
-    if !caption.is_empty() && caption != url {
-        let caption = crate::chat::text_emoticons_to_emoji(&caption);
-        if let Some(name) =
-            render_chat_markdown_block_opts(ui, &caption, text_col, pal, md.enabled, md.zalo_bold)
-        {
+    // 1. The message text as sent, link included (Zalo keeps the URL in the bubble and adds
+    //    the preview card under it). Only placeholder lines are dropped.
+    let _ = caption;
+    let title_trim = msg.link_title.as_deref().unwrap_or("").trim();
+    let desc_trim = msg.link_desc.as_deref().unwrap_or("").trim();
+    let mut body: Vec<&str> = msg
+        .text
+        .lines()
+        .filter(|l| {
+            let t = l.trim();
+            !(t == "[Chia sẻ]"
+                || t == "[Liên kết]"
+                || t.starts_with("[Link]")
+                || (!title_trim.is_empty() && t == title_trim && !t.contains("http"))
+                || (!desc_trim.is_empty() && t == desc_trim && !t.contains("http")))
+        })
+        .collect();
+    while body.last().is_some_and(|l| l.trim().is_empty()) {
+        body.pop();
+    }
+    let mut body_text = body.join("\n");
+    let url_base = url.split('?').next().unwrap_or(&url);
+    if !body_text.contains(url_base) {
+        if !body_text.trim().is_empty() {
+            body_text.push('\n');
+        }
+        body_text.push_str(&url);
+    }
+    let rich_ok = msg.rich_text.is_some() && msg.text.contains(url_base) && body.len() == msg.text.lines().count();
+    if let (true, Some(rt)) = (rich_ok, msg.rich_text.as_ref()) {
+        render_zalo_rich_text(ui, rt, text_col, pal);
+    } else {
+        let shown = crate::chat::text_emoticons_to_emoji(&body_text);
+        if let Some(name) = with_mention_names(msg, &body_text, || {
+            render_chat_markdown_block_opts(ui, &shown, text_col, pal, md.enabled, md.zalo_bold)
+        }) {
             if body_action.is_none() {
                 body_action = Some(BubbleAction::OpenMentionProfile { name });
             }
         }
-        ui.add_space(4.0);
     }
+    ui.add_space(4.0);
 
     // 2. Link preview as one framed card, like Zalo PC: thumbnail, bold title, short
     //    description and the site name. The long raw URL is not repeated (it is already in
