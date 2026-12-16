@@ -124,7 +124,74 @@ fn dispatch(title: &str, body: &str, linux_icon: &str, mac_sound: Option<&str>) 
 
 /// Post a generic chat OS banner (no bundled sound; sound goes through
 /// [`play_notification_sound`] so the settings toggle stays authoritative).
+/// "Không làm phiền khi toàn màn hình" (on by default): skip banners and popups while
+/// another app is full screen (slideshow, video, game).
+pub static MUTE_WHEN_FULLSCREEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+static FULLSCREEN_CACHE: std::sync::Mutex<Option<(std::time::Instant, bool)>> = std::sync::Mutex::new(None);
+
+/// True when notifications should stay quiet because something runs full screen.
+pub fn quiet_for_fullscreen() -> bool {
+    MUTE_WHEN_FULLSCREEN.load(std::sync::atomic::Ordering::Relaxed) && fullscreen_app_active()
+}
+
+/// Whether the foreground app is full screen. Cached for 2 s (Linux asks `xprop`).
+pub fn fullscreen_app_active() -> bool {
+    if let Ok(c) = FULLSCREEN_CACHE.lock() {
+        if let Some((t, v)) = *c {
+            if t.elapsed() < std::time::Duration::from_secs(2) {
+                return v;
+            }
+        }
+    }
+    let v = detect_fullscreen();
+    if let Ok(mut c) = FULLSCREEN_CACHE.lock() {
+        *c = Some((std::time::Instant::now(), v));
+    }
+    v
+}
+
+#[cfg(target_os = "windows")]
+fn detect_fullscreen() -> bool {
+    use windows_sys::Win32::UI::Shell::{
+        SHQueryUserNotificationState, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+    };
+    let mut state = 0;
+    // SAFETY: plain out-parameter call.
+    let hr = unsafe { SHQueryUserNotificationState(&mut state) };
+    hr >= 0 && (state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE)
+}
+
+#[cfg(target_os = "linux")]
+fn detect_fullscreen() -> bool {
+    // EWMH: the active window's _NET_WM_STATE lists _NET_WM_STATE_FULLSCREEN (X11/XWayland).
+    let run = |args: &[&str]| {
+        std::process::Command::new("xprop")
+            .args(args)
+            .stderr(std::process::Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+    };
+    let Some(active) = run(&["-root", "_NET_ACTIVE_WINDOW"]) else {
+        return false;
+    };
+    let Some(id) = active.split_whitespace().last().filter(|id| id.starts_with("0x") && *id != "0x0") else {
+        return false;
+    };
+    run(&["-id", id, "_NET_WM_STATE"]).is_some_and(|s| s.contains("_NET_WM_STATE_FULLSCREEN"))
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+fn detect_fullscreen() -> bool {
+    false
+}
+
 pub fn notify(title: &str, body: &str) {
+    if quiet_for_fullscreen() {
+        return;
+    }
     if let Some(extra) = rate_limit_take() {
         if extra > 0 {
             let body = format!("{body}\n(+{extra} thông báo khác)");

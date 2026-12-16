@@ -1442,6 +1442,8 @@ pub(crate) struct AppSettings {
     pub(crate) custom_accent_color: Option<String>,
     pub(crate) custom_bubble_out_bg: Option<String>,
     pub(crate) custom_bubble_in_bg: Option<String>,
+    /// Don't show notifications while another app is full screen.
+    pub(crate) mute_when_fullscreen: bool,
     enable_notifications: bool,
     play_notification_sound: bool,
     #[serde(default)]
@@ -1543,6 +1545,7 @@ impl Default for AppSettings {
             custom_bubble_out_bg: None,
             custom_bubble_in_bg: None,
             enable_notifications: true,
+            mute_when_fullscreen: true,
             play_notification_sound: true,
             tray_bubble_mode: TrayBubbleMode::Full,
             quick_messages_enabled: true,
@@ -1629,6 +1632,8 @@ impl AppSettings {
         settings.normalize_muted_threads_at(crate::login::unix_now() as i64);
         crate::storage_manager::set_storage_root(&settings.storage_root);
         worker::UPDATE_BETA.store(settings.update_beta, std::sync::atomic::Ordering::Relaxed);
+        crate::os_notify::MUTE_WHEN_FULLSCREEN
+            .store(settings.mute_when_fullscreen, std::sync::atomic::Ordering::Relaxed);
         settings
     }
 
@@ -4669,7 +4674,7 @@ impl ZaloGuiApp {
                         }
                         let notify = new_incoming_alert && self.settings.enable_notifications;
                         if notify {
-                            if self.settings.play_notification_sound {
+                            if self.settings.play_notification_sound && !crate::os_notify::quiet_for_fullscreen() {
                                 crate::media::play_notification_chime();
                             }
                             #[cfg(not(target_os = "windows"))]

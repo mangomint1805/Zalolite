@@ -789,6 +789,10 @@ impl ZaloGuiApp {
         let mut quick_reply_send: Option<(String, bool, String)> = None;
         let mut close_popup = false;
 
+        if self.incoming_popup.is_some() && crate::os_notify::quiet_for_fullscreen() {
+            // Another app is full screen (slides, video): drop the popup, keep the unread count.
+            self.incoming_popup = None;
+        }
         if let Some(ref mut popup) = self.incoming_popup {
             let bubble_mode = self.settings.tray_bubble_mode;
             let popup_duration_ms: u64 = if bubble_mode == super::TrayBubbleMode::Simple {
@@ -4230,6 +4234,29 @@ impl ZaloGuiApp {
                                                         }
                                                     });
                                                 });
+                                            ui.add_space(10.0);
+                                            settings_card_frame(pal).show(ui, |ui| {
+                                                ui.set_min_width(card_w);
+                                                ui.set_max_width(card_w);
+                                                ui.horizontal(|ui| {
+                                                    ui.vertical(|ui| {
+                                                        ui.label(RichText::new("Không làm phiền khi toàn màn hình").color(pal.text_primary).size(13.2));
+                                                        ui.label(
+                                                            RichText::new("Ẩn thông báo khi app khác đang toàn màn hình (trình chiếu slide, xem phim, chơi game)")
+                                                                .color(pal.text_secondary)
+                                                                .size(11.5),
+                                                        );
+                                                    });
+                                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                        if render_toggle_switch(ui, &mut self.settings.mute_when_fullscreen, pal).changed() {
+                                                            crate::os_notify::MUTE_WHEN_FULLSCREEN.store(
+                                                                self.settings.mute_when_fullscreen,
+                                                                std::sync::atomic::Ordering::Relaxed,
+                                                            );
+                                                        }
+                                                    });
+                                                });
+                                            });
                                             ui.add_space(14.0);
 
                                             ui.label(RichText::new("Âm thanh thông báo").color(pal.text_primary).size(13.5).strong());
