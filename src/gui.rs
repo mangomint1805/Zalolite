@@ -2127,6 +2127,9 @@ pub struct ZaloGuiApp {
     /// [`attachments::MAX_PENDING_ATTACHMENTS`].
     pending_attachments: Vec<attachments::PendingAttachment>,
     unread_counts: HashMap<String, usize>,
+    read_sync_started: Option<std::time::Instant>,
+    read_sync_last: Option<std::time::Instant>,
+    read_sync_was_focused: bool,
     reaction_unread_counts: HashMap<String, usize>,
     /// Message IDs that have already triggered an unread bump/notification in this session (#146).
     notified_msg_ids: HashSet<String>,
@@ -2614,6 +2617,9 @@ impl ZaloGuiApp {
             composer_focus_pending: false,
             pending_attachments: Vec::new(),
             unread_counts: HashMap::new(),
+            read_sync_started: None,
+            read_sync_last: None,
+            read_sync_was_focused: false,
             reaction_unread_counts: HashMap::new(),
             notified_msg_ids: HashSet::new(),
             reaction_banner_mark: (String::new(), Default::default()),
@@ -4035,6 +4041,40 @@ impl ZaloGuiApp {
             "Zalolite".to_string()
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+    }
+
+    /// Ask Zalo which unread chats were already read on the phone/other devices: shortly after
+    /// login, whenever the window regains focus, and every 2 minutes while focused.
+    fn maybe_sync_read_state(&mut self, ctx: &egui::Context) {
+        let now = std::time::Instant::now();
+        let focused = self.effective_window_focused(ctx);
+        let regained = focused && !self.read_sync_was_focused;
+        self.read_sync_was_focused = focused;
+        let due = match self.read_sync_last {
+            None => self.read_sync_started.get_or_insert(now).elapsed() >= std::time::Duration::from_secs(6),
+            Some(last) => {
+                let gap = last.elapsed();
+                (regained && gap >= std::time::Duration::from_secs(10))
+                    || (focused && gap >= std::time::Duration::from_secs(120))
+            }
+        };
+        if !due {
+            return;
+        }
+        self.read_sync_last = Some(now);
+        let tids: Vec<String> = self
+            .unread_counts
+            .iter()
+            .filter(|(_, n)| **n > 0)
+            .map(|(t, _)| t.clone())
+            .take(200)
+            .collect();
+        if tids.is_empty() {
+            return;
+        }
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::FetchLastSeen(tids));
+        }
     }
 
     /// Clear active thread's unread badge and advance its read-point when focused (#146).
@@ -5560,6 +5600,23 @@ impl ZaloGuiApp {
                         let Some(t) = self.threads.iter().find(|t| t.id == ev.thread_id) else {
                             continue;
                         };
+                        if ev.uid == crate::chat::SELF_READ_UID {
+                            // Read on another device up to `mid`: clear only if nothing newer came in.
+                            let newest_in = t
+                                .messages
+                                .iter()
+                                .rev()
+                                .find(|m| !m.is_outgoing && !m.id.is_empty() && !m.id.starts_with("local_"));
+                            let covered = match newest_in {
+                                None => true,
+                                Some(m) => m.id == mid
+                                    || matches!((m.id.parse::<u64>(), mid.parse::<u64>()), (Ok(a), Ok(b)) if b >= a),
+                            };
+                            if covered && !read_elsewhere.contains(&t.id) {
+                                read_elsewhere.push(t.id.clone());
+                            }
+                            continue;
+                        }
                         let mine = ev.uid == self.user_uin
                             // 1-1 receipt pointing at a message they sent: only I can have read it.
                             || (!t.is_group
@@ -5572,7 +5629,7 @@ impl ZaloGuiApp {
                         self.mark_threads_read(ctx, &read_elsewhere, false);
                     }
                     for ev in evs {
-                        if ev.uid == self.user_uin || ev.uid.is_empty() {
+                        if ev.uid == self.user_uin || ev.uid.is_empty() || ev.uid == crate::chat::SELF_READ_UID {
                             continue;
                         }
                         if let (Some(mid), Some(t)) = (
@@ -7133,6 +7190,7 @@ impl ZaloGuiApp {
             self.render_toast_overlay(ctx, &pal);
         } else {
             self.mark_active_thread_read_if_focused(ctx);
+            self.maybe_sync_read_state(ctx);
             self.render_app_lock_setup_modal(ctx, &pal);
             self.render_chat_workspace(ctx, &pal);
         }

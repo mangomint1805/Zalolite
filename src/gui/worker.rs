@@ -762,6 +762,8 @@ pub enum WorkerCmd {
     },
     /// "Đọc hết": seen markers for many threads, sent one by one so Zalo does not throttle.
     SendSeenBatch(Vec<(String, bool, String)>),
+    /// Ask Zalo how far each chat was read on any device (thread ids, `g` prefix for groups).
+    FetchLastSeen(Vec<String>),
     SwitchAccount {
         target_uin: String,
     },
@@ -6503,6 +6505,39 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let _ = crate::chat::send_typing_indicator(&s, &thread_id, is_group).await;
+                            });
+                        }
+                        WorkerCmd::FetchLastSeen(tids) => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let (groups, users): (Vec<String>, Vec<String>) =
+                                    tids.into_iter().partition(|t| t.starts_with('g'));
+                                let groups: Vec<String> = groups.into_iter().map(|g| g[1..].to_string()).collect();
+                                let mut all = Vec::new();
+                                for i in 0..groups.len().max(users.len()).div_ceil(50) {
+                                    let g = &groups[(i * 50).min(groups.len())..((i + 1) * 50).min(groups.len())];
+                                    let u = &users[(i * 50).min(users.len())..((i + 1) * 50).min(users.len())];
+                                    let s = session_clone.lock().await.clone();
+                                    match crate::chat::get_last_seen(&s, g, u).await {
+                                        Ok(v) => all.extend(v),
+                                        Err(e) => eprintln!("[lastseen] fetch failed: {e}"),
+                                    }
+                                }
+                                if !all.is_empty() {
+                                    let evs = all
+                                        .into_iter()
+                                        .map(|(thread_id, mid)| crate::chat::SeenEvent {
+                                            thread_id,
+                                            uid: crate::chat::SELF_READ_UID.to_string(),
+                                            seen_ts: 0,
+                                            msg_id: Some(mid),
+                                        })
+                                        .collect();
+                                    let _ = gui_tx_clone.send(GuiEvent::SeenEventsReceived(evs));
+                                    ctx_clone.request_repaint();
+                                }
                             });
                         }
                         WorkerCmd::SendSeenBatch(items) => {

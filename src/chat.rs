@@ -11797,8 +11797,20 @@ fn json_id(v: Option<&Value>) -> Option<String> {
 
 /// Read receipts pushed as WS cmd 502 (`seens`: `{idTo, msgId}`, 1-1) and cmd 522
 /// (`groupSeens`: `{groupId, msgId, seenUids}`). Shapes match the open-source zca-js listener.
+/// `SeenEvent::uid` for "this account read the chat up to `msg_id` on some device"
+/// (`clearUnreads` pushes and the get-last-seen answer).
+pub const SELF_READ_UID: &str = "@me";
+
 pub fn extract_seen_receipts(data_node: &Value) -> Vec<SeenEvent> {
     let mut out = Vec::new();
+    for key in ["clearUnreads", "clearUnreadInfo"] {
+        if let Some(arr) = data_node.get(key) {
+            let wrapped = json!({ key: arr });
+            for (thread_id, mid) in parse_clear_unreads(&wrapped) {
+                out.push(SeenEvent { thread_id, uid: SELF_READ_UID.into(), seen_ts: 0, msg_id: Some(mid) });
+            }
+        }
+    }
     if let Some(arr) = data_node.get("seens").and_then(Value::as_array) {
         for e in arr {
             let (Some(uid), Some(mid)) = (json_id(e.get("idTo")), json_id(e.get("msgId"))) else {
@@ -13465,4 +13477,82 @@ pub async fn remove_friend(s: &Session, uid: &str) -> Result<Value> {
     let body = json!({ "fid": uid, "imei": s.imei });
     let url = format!("{}/api/friend/remove?{}", friend_host(s), s.common_params());
     board_post_json(s, &url, &body).await
+}
+
+// ─── Read state from other devices (Zalo PC "lastseen" tracker) ────────────────────────────
+
+/// `(thread_id, last_read_msg_id)` from `clearUnreads` / `clearUnreadInfo` entries
+/// (`{idTo, lastMsgId, isGroup}`): the account read that chat up to that message on some
+/// device. Group ids get the `g` prefix like Zalo PC's `GROUPID_PREFIX`. Nested JSON strings
+/// (the HTTP answer wraps its data in one) are unpacked.
+pub fn parse_clear_unreads(v: &Value) -> Vec<(String, String)> {
+    fn walk(v: &Value, out: &mut Vec<(String, String)>, depth: u8) {
+        if depth > 6 {
+            return;
+        }
+        match v {
+            Value::String(s) if s.starts_with('{') || s.starts_with('[') => {
+                if let Ok(inner) = serde_json::from_str::<Value>(s) {
+                    walk(&inner, out, depth + 1);
+                }
+            }
+            Value::Object(map) => {
+                for key in ["clearUnreads", "clearUnreadInfo"] {
+                    if let Some(arr) = map.get(key).and_then(Value::as_array) {
+                        for e in arr {
+                            let id = json_id(e.get("idTo"));
+                            let last = json_id(e.get("lastMsgId"));
+                            if let (Some(id), Some(last)) = (id, last) {
+                                let is_group = e
+                                    .get("isGroup")
+                                    .map(|g| g.as_bool().unwrap_or(false) || g.as_i64() == Some(1))
+                                    .unwrap_or(false);
+                                let tid = if is_group && !id.starts_with('g') { format!("g{id}") } else { id };
+                                out.push((tid, last));
+                            }
+                        }
+                    }
+                }
+                for (k, child) in map {
+                    if k != "clearUnreads" && k != "clearUnreadInfo" {
+                        walk(child, out, depth + 1);
+                    }
+                }
+            }
+            Value::Array(arr) => {
+                for child in arr {
+                    walk(child, out, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(v, &mut out, 0);
+    out
+}
+
+/// Ask Zalo where each chat was last read (`GET chat /api/preloadconvers/get-last-seen`,
+/// cmd 12009; `getLastSeen(group, oneone)` in Zalo PC). Pass bare ids, at most 50 each.
+pub async fn get_last_seen(s: &Session, group_ids: &[String], user_ids: &[String]) -> Result<Vec<(String, String)>> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let inner = json!({ "group": group_ids, "oneone": user_ids });
+    let outer = json!({ "param": inner.to_string() });
+    let params = s.encoded_params(&outer)?;
+    let path = format!("/api/preloadconvers/get-last-seen?{}&params={params}", s.common_params());
+    let resp = s.get_endpoint("chat", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = resp.get("error_code").and_then(Value::as_i64).filter(|c| *c != 0) {
+        anyhow::bail!("get-last-seen lỗi {code}");
+    }
+    let mut out = parse_clear_unreads(&resp);
+    // Entries come back for the ids asked; mark group ones even if `isGroup` was omitted.
+    for (tid, _) in out.iter_mut() {
+        if !tid.starts_with('g') && group_ids.iter().any(|g| g == tid) {
+            *tid = format!("g{tid}");
+        }
+    }
+    Ok(out)
 }
