@@ -26,6 +26,10 @@ pub(crate) mod attachments;
 mod color_emoji;
 mod group_admin;
 pub(crate) mod messages;
+mod contact_lists;
+mod message_select;
+mod people_dialogs;
+mod people_search;
 mod modals;
 mod poll_card;
 mod reactions_dialog;
@@ -894,6 +898,8 @@ pub enum GuiEvent {
     },
     TypingEventsReceived(Vec<crate::chat::TypingEvent>),
     SeenEventsReceived(Vec<crate::chat::SeenEvent>),
+    MemberIndexReady(crate::member_index::MemberIndex),
+    AliasesLoaded(HashMap<String, String>),
     GroupLinkInfo {
         link: String,
         result: Result<crate::chat::GroupLinkInfo, String>,
@@ -1293,6 +1299,7 @@ enum ContactsSubTab {
     Groups,
     FriendRequests,
     GroupInvites,
+    Blocked,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1985,6 +1992,15 @@ fn title_bar_controls_reserve_width(shows_lock_btn: bool) -> f32 {
     }
 }
 
+#[derive(Clone, Debug)]
+pub(super) struct PendingContactCard {
+    pub thread_id: String,
+    pub msg_id: String,
+    pub name: String,
+    pub avatar: Option<String>,
+    pub asked_at: std::time::Instant,
+}
+
 /// In-app "join group by link" dialog (`zalo.me/g/<code>`).
 #[derive(Clone, Default)]
 pub(super) struct GroupLinkDialog {
@@ -2047,6 +2063,9 @@ pub struct ZaloGuiApp {
 
     replying_to: Option<ChatMessage>,
     forward_msg: Option<ChatMessage>,
+    /// Messages forwarded right after `forward_msg` (multi-select).
+    forward_more: Vec<ChatMessage>,
+    select_msgs: message_select::MessageSelection,
     forward_filter: String,
     forward_tab: u8,
     forward_category: Option<String>,
@@ -2146,6 +2165,20 @@ pub struct ZaloGuiApp {
     pending_attachments: Vec<attachments::PendingAttachment>,
     unread_counts: HashMap<String, usize>,
     read_sync_started: Option<std::time::Instant>,
+    member_index: crate::member_index::MemberIndex,
+    member_index_started: Option<std::time::Instant>,
+    member_index_last: Option<std::time::Instant>,
+    /// Nicknames I gave friends on Zalo, `uid → alias`.
+    aliases: HashMap<String, String>,
+    pending_members: HashMap<String, people_dialogs::PendingState>,
+    contact_lists: HashMap<crate::people_api::ContactList, contact_lists::ContactListState>,
+    /// Contacts tab whose server lists were loaded for this visit.
+    contact_lists_tab: Option<ContactsSubTab>,
+    people_search_cache: Option<((String, usize, usize), Vec<usize>)>,
+    /// Query whose people results were expanded with "Xem thêm".
+    people_search_expanded: Option<String>,
+    /// Contact card without a uid, waiting for the server to resend it.
+    pending_contact_card: Option<PendingContactCard>,
     group_link_dialog: Option<GroupLinkDialog>,
     read_sync_last: Option<std::time::Instant>,
     read_sync_was_focused: bool,
@@ -2553,6 +2586,8 @@ impl ZaloGuiApp {
             voice_recorder: None,
             replying_to: None,
             forward_msg: None,
+            forward_more: Vec::new(),
+            select_msgs: Default::default(),
             forward_filter: String::new(),
             forward_tab: 0,
             forward_category: None,
@@ -2637,6 +2672,16 @@ impl ZaloGuiApp {
             pending_attachments: Vec::new(),
             unread_counts: HashMap::new(),
             read_sync_started: None,
+            member_index: Default::default(),
+            member_index_started: None,
+            member_index_last: None,
+            aliases: HashMap::new(),
+            pending_members: HashMap::new(),
+            contact_lists: HashMap::new(),
+            contact_lists_tab: None,
+            people_search_cache: None,
+            people_search_expanded: None,
+            pending_contact_card: None,
             group_link_dialog: None,
             read_sync_last: None,
             read_sync_was_focused: false,
@@ -3813,6 +3858,7 @@ impl ZaloGuiApp {
         self.video_player = None;
         self.doc_viewer = None;
         self.forward_msg = None;
+        self.forward_more.clear();
         self.forward_selected_ids.clear();
         self.forward_note.clear();
         self.reactions_dialog = None;
@@ -4082,18 +4128,48 @@ impl ZaloGuiApp {
             return;
         }
         self.read_sync_last = Some(now);
-        let tids: Vec<String> = self
-            .unread_counts
+        let (groups, users): (Vec<&Thread>, Vec<&Thread>) = self
+            .threads
             .iter()
-            .filter(|(_, n)| **n > 0)
-            .map(|(t, _)| t.clone())
+            .filter(|t| self.unread_counts.get(&t.id).is_some_and(|n| *n > 0))
             .take(200)
-            .collect();
-        if tids.is_empty() {
+            .partition(|t| t.is_group);
+        if groups.is_empty() && users.is_empty() {
             return;
         }
+        let ids = |v: Vec<&Thread>| v.iter().map(|t| t.id.trim_start_matches('g').to_string()).collect();
         if let Some(tx) = WORKER_TX.get() {
-            let _ = tx.send(WorkerCmd::FetchLastSeen(tids));
+            let _ = tx.send(WorkerCmd::FetchLastSeen { groups: ids(groups), users: ids(users) });
+        }
+    }
+
+    /// Our thread id for an id from the server, which may carry a `g` group prefix.
+    fn local_thread_id(&self, id: &str) -> String {
+        if self.threads.iter().any(|t| t.id == id) {
+            return id.to_string();
+        }
+        let bare = id.trim_start_matches('g');
+        self.threads
+            .iter()
+            .find(|t| t.is_group && t.id.trim_start_matches('g') == bare)
+            .map_or_else(|| id.to_string(), |t| t.id.clone())
+    }
+
+    /// Keep the "Chung nhóm" search directory fresh: soon after login, then every 6 hours.
+    fn maybe_index_group_members(&mut self) {
+        let now = std::time::Instant::now();
+        let first = *self.member_index_started.get_or_insert(now);
+        let due = match self.member_index_last {
+            None => first.elapsed() >= std::time::Duration::from_secs(12),
+            Some(at) => at.elapsed() >= std::time::Duration::from_secs(6 * 3600),
+        };
+        if !due || !self.is_logged_in {
+            return;
+        }
+        let groups: Vec<String> = self.threads.iter().filter(|t| t.is_group).map(|t| t.id.clone()).collect();
+        self.member_index_last = Some(now);
+        if let Some(tx) = WORKER_TX.get() {
+            let _ = tx.send(WorkerCmd::IndexGroupMembers(groups));
         }
     }
 
@@ -4284,6 +4360,14 @@ impl ZaloGuiApp {
                         self.user_avatar = avatar;
                     }
                     if !is_refresh {
+                        self.member_index = Default::default();
+                        self.aliases.clear();
+                        self.pending_members.clear();
+                        self.contact_lists.clear();
+                        self.contact_lists_tab = None;
+                        self.people_search_cache = None;
+                        self.member_index_started = None;
+                        self.member_index_last = None;
                         self.threads.clear();
                         self.unread_counts.clear();
                         self.reaction_unread_counts.clear();
@@ -5576,7 +5660,8 @@ impl ZaloGuiApp {
                     self.queue_attachments(ctx, batch.items, batch.truncated);
                 }
                 GuiEvent::TypingEventsReceived(evs) => {
-                    for ev in evs {
+                    for mut ev in evs {
+                        ev.thread_id = self.local_thread_id(&ev.thread_id);
                         if ev.is_typing {
                             let name = if let Some(t) =
                                 self.threads.iter().find(|t| t.id == ev.thread_id)
@@ -5612,6 +5697,14 @@ impl ZaloGuiApp {
                     }
                     ctx.request_repaint();
                 }
+                GuiEvent::AliasesLoaded(aliases) => {
+                    self.apply_aliases(aliases);
+                    ctx.request_repaint();
+                }
+                GuiEvent::MemberIndexReady(index) => {
+                    self.member_index = index;
+                    ctx.request_repaint();
+                }
                 GuiEvent::GroupLinkInfo { link, result } => {
                     if let Some(d) = self.group_link_dialog.as_mut().filter(|d| d.link == link) {
                         match result {
@@ -5636,7 +5729,10 @@ impl ZaloGuiApp {
                     }
                     ctx.request_repaint();
                 }
-                GuiEvent::SeenEventsReceived(evs) => {
+                GuiEvent::SeenEventsReceived(mut evs) => {
+                    for ev in &mut evs {
+                        ev.thread_id = self.local_thread_id(&ev.thread_id);
+                    }
                     // Reads made on my phone/other devices: clear the badge here too.
                     let mut read_elsewhere: Vec<String> = Vec::new();
                     for ev in &evs {
@@ -5888,6 +5984,13 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::GroupMembersLoaded { group_id, members } => {
                     self.fetching_group_members.remove(&group_id);
+                    // A failed fetch comes back empty: keep the members we already know.
+                    if members.is_empty()
+                        && (self.group_members_map.get(&group_id).is_some_and(|m| !m.is_empty())
+                            || self.threads.iter().any(|t| t.id == group_id && !t.presentation.members.is_empty()))
+                    {
+                        continue;
+                    }
                     for m in &members {
                         if let Some(ref ava_url) = m.avatar {
                             if ava_url.starts_with("http")
@@ -7235,6 +7338,8 @@ impl ZaloGuiApp {
         } else {
             self.mark_active_thread_read_if_focused(ctx);
             self.maybe_sync_read_state(ctx);
+            self.maybe_index_group_members();
+            self.poll_pending_contact_card(ctx);
             self.render_app_lock_setup_modal(ctx, &pal);
             self.render_chat_workspace(ctx, &pal);
         }
@@ -7592,7 +7697,7 @@ impl ZaloGuiApp {
                             tex.id(),
                             logo_rect,
                             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                            pal.primary_fg,
+                            Color32::WHITE,
                         );
                     } else {
                         ui.painter()
@@ -7603,8 +7708,8 @@ impl ZaloGuiApp {
                     ui.label(
                         RichText::new("Zalolite")
                             .color(pal.text_primary)
-                            .size(13.5)
-                            .strong(),
+                            .size(14.0)
+                            .family(crate::gui::theme::font_family_semibold()),
                     );
 
                     let compact_title_bar = bar_rect.width() < 560.0;
@@ -7613,7 +7718,7 @@ impl ZaloGuiApp {
                         ui.label(
                             RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
                                 .color(pal.text_muted)
-                                .size(11.0),
+                                .size(12.0),
                         );
                     }
 
@@ -7627,7 +7732,7 @@ impl ZaloGuiApp {
                         ui.label(
                             RichText::new(format!("·  {}", truncate_chars(&self.user_name, 18)))
                                 .color(pal.text_muted)
-                                .size(12.0),
+                                .size(13.0),
                         );
                     }
 
@@ -7771,7 +7876,7 @@ impl ZaloGuiApp {
                             th_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             th_icon,
-                            FontId::proportional(13.5),
+                            FontId::proportional(14.0),
                             if th_resp.hovered() {
                                 pal.text_primary
                             } else {
@@ -7833,7 +7938,7 @@ impl ZaloGuiApp {
                                 lock_rect.center(),
                                 egui::Align2::CENTER_CENTER,
                                 lucide::LOCK,
-                                FontId::proportional(13.5),
+                                FontId::proportional(14.0),
                                 lock_color,
                             );
                             if lock_resp
@@ -7876,9 +7981,9 @@ impl ZaloGuiApp {
                                     };
                                     let upd_pill = egui::Button::new(
                                         RichText::new(badge_txt)
-                                            .size(11.2)
+                                            .size(12.0)
                                             .color(pal.primary_fg)
-                                            .strong(),
+                                            .family(crate::gui::theme::font_family_semibold()),
                                     )
                                     .fill(pal.primary)
                                     .rounding(Rounding::same(5.0));
@@ -7906,9 +8011,9 @@ impl ZaloGuiApp {
                             ui.add_space(8.0);
                             let hist_btn = egui::Button::new(
                                 RichText::new("Xem lịch sử đã lưu")
-                                    .size(11.5)
+                                    .size(12.0)
                                     .color(pal.primary_hover)
-                                    .strong(),
+                                    .family(crate::gui::theme::font_family_semibold()),
                             )
                             .fill(pal.soft_tint(pal.primary))
                             .stroke(Stroke::new(1.0_f32, pal.soft_stroke(pal.primary)))
@@ -7979,7 +8084,7 @@ impl ZaloGuiApp {
                             "Khởi chạy nhẹ, bảo mật và đồng bộ tin nhắn thời gian thực"
                         })
                         .color(pal.text_secondary)
-                        .size(13.5),
+                        .size(14.0),
                     );
                     ui.add_space(18.0);
                     self.render_windows_login_banner(ui, pal);
@@ -8099,7 +8204,7 @@ impl ZaloGuiApp {
                                                 rect.center(),
                                                 egui::Align2::CENTER_CENTER,
                                                 "Đang tải mã QR…",
-                                                FontId::proportional(14.5),
+                                                FontId::proportional(14.0),
                                                 pal.text_secondary,
                                             );
                                         }
@@ -8108,15 +8213,15 @@ impl ZaloGuiApp {
                                         ui.label(
                                             RichText::new(&self.qr_status)
                                                 .color(pal.text_primary)
-                                                .size(13.5),
+                                                .size(14.0),
                                         );
                                         ui.add_space(12.0);
 
                                         let refresh_btn = egui::Button::new(
                                             RichText::new("Tạo / Làm mới mã QR")
-                                                .size(13.5)
+                                                .size(14.0)
                                                 .color(pal.primary_fg)
-                                                .strong(),
+                                                .family(crate::gui::theme::font_family_semibold()),
                                         )
                                         .fill(pal.primary)
                                         .rounding(Rounding::same(8.0))
@@ -8180,7 +8285,7 @@ impl ZaloGuiApp {
                                                 ui.label(
                                                     RichText::new(&self.login_status_msg)
                                                         .color(pal.danger_text)
-                                                        .size(12.5),
+                                                        .size(13.0),
                                                 );
                                                 ui.add_space(8.0);
                                             }
@@ -8191,7 +8296,7 @@ impl ZaloGuiApp {
                                             RichText::new("Đăng nhập")
                                                 .color(pal.primary_fg)
                                                 .size(14.0)
-                                                .strong(),
+                                                .family(crate::gui::theme::font_family_semibold()),
                                         )
                                         .fill(pal.primary)
                                         .rounding(Rounding::same(8.0))

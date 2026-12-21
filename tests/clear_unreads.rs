@@ -11,7 +11,7 @@ fn parses_clear_unreads_push() {
     assert_eq!(ev.len(), 2);
     assert_eq!(ev[0].thread_id, "123");
     assert_eq!(ev[0].uid, SELF_READ_UID);
-    assert_eq!(ev[1].thread_id, "g456");
+    assert_eq!(ev[1].thread_id, "456");
     assert_eq!(ev[1].msg_id.as_deref(), Some("901"));
 }
 

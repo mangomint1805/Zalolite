@@ -15,6 +15,8 @@ pub mod history_sync;
 pub mod logger;
 pub mod login;
 pub mod media;
+pub mod member_index;
+pub mod people_api;
 pub mod message_model;
 /// Exact quoted-message references in loaded conversations.
 pub mod message_navigation;

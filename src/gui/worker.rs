@@ -478,7 +478,7 @@ pub enum WorkerCmd {
     Forward {
         target_id: String,
         target_is_group: bool,
-        msg: ChatMessage,
+        msgs: Vec<crate::chat::ChatMessage>,
         target_name: String,
     },
     React {
@@ -762,8 +762,10 @@ pub enum WorkerCmd {
     },
     /// "Đọc hết": seen markers for many threads, sent one by one so Zalo does not throttle.
     SendSeenBatch(Vec<(String, bool, String)>),
-    /// Ask Zalo how far each chat was read on any device (thread ids, `g` prefix for groups).
-    FetchLastSeen(Vec<String>),
+    /// Ask Zalo how far each chat was read on any device.
+    FetchLastSeen { groups: Vec<String>, users: Vec<String> },
+    /// Load the cached "Chung nhóm" directory, then refresh the stale groups among these.
+    IndexGroupMembers(Vec<String>),
     FetchGroupLinkInfo(String),
     JoinGroupLink(String),
     SwitchAccount {
@@ -4528,7 +4530,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                         WorkerCmd::Forward {
                             target_id,
                             target_is_group,
-                            msg,
+                            msgs,
                             target_name,
                         } => {
                             let session_clone = session.clone();
@@ -4536,6 +4538,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
+                                let mut failed: Option<String> = None;
+                                let mut first = true;
+                                // One after another so they arrive in the order they were picked.
+                                for msg in msgs {
+                                if !std::mem::take(&mut first) {
+                                    tokio::time::sleep(Duration::from_millis(350)).await;
+                                }
                                 let client_id = crate::chat::next_client_message_id();
                                 let res = crate::chat::forward_message_with_client_id(
                                     &s,
@@ -4571,8 +4580,11 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 ts: (crate::login::unix_now() * 1000) as i64,
                                                 delivery: crate::message_model::DeliveryState::ServerAccepted,
                                                 link_url: msg.link_url.clone(),
+                                                link_title: msg.link_title.clone(),
+                                                link_desc: msg.link_desc.clone(),
                                                 link_thumb: msg.link_thumb.clone(),
                                                 link_src: msg.link_src.clone(),
+                                                kind: msg.kind,
                                                 ..Default::default()
                                             };
                                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
@@ -4593,10 +4605,6 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 msg_id,
                                             });
                                         }
-                                        let _ = gui_tx_clone.send(GuiEvent::ForwardFinished {
-                                            target_name: target_name.clone(),
-                                            error: None,
-                                        });
                                     }
                                     Ok(resp) => {
                                         let err_s = format!(
@@ -4604,20 +4612,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                             resp_error_code(&resp).unwrap_or(0)
                                         );
                                         crate::logger::log_error("gui::forward", &err_s);
-                                        let _ = gui_tx_clone.send(GuiEvent::ForwardFinished {
-                                            target_name,
-                                            error: Some(err_s),
-                                        });
+                                        failed = Some(err_s);
                                     }
                                     Err(e) => {
                                         let err_s = e.to_string();
                                         crate::logger::log_error("gui::forward", &err_s);
-                                        let _ = gui_tx_clone.send(GuiEvent::ForwardFinished {
-                                            target_name,
-                                            error: Some(err_s),
-                                        });
+                                        failed = Some(err_s);
                                     }
                                 }
+                                }
+                                let _ = gui_tx_clone.send(GuiEvent::ForwardFinished { target_name, error: failed });
                                 ctx_clone.request_repaint();
                             });
                         }
@@ -6149,72 +6153,24 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let s = session_clone.lock().await.clone();
                                 if let Ok((info_map, _)) = crate::chat::fetch_group_profiles(&s, &[group_id.clone()]).await {
                                     if let Some(info) = info_map.get(&group_id) {
-                                        let mut member_uids: Vec<String> = Vec::new();
-                                        if let Some(arr) = info.get("memVerList").and_then(serde_json::Value::as_array) {
-                                            for item in arr {
-                                                if let Some(s_val) = item.as_str() {
-                                                    let uid = s_val.split('_').next().unwrap_or("").trim();
-                                                    if !uid.is_empty() && !member_uids.contains(&uid.to_string()) {
-                                                        member_uids.push(uid.to_string());
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        let creator_id = crate::chat::pick_str(info, &["creatorId"]).unwrap_or_default();
-                                        if !creator_id.is_empty() && !member_uids.contains(&creator_id) {
-                                            member_uids.insert(0, creator_id.clone());
-                                        }
-                                        let mut admin_ids: Vec<String> = Vec::new();
-                                        if let Some(admins) = info.get("adminIds").and_then(serde_json::Value::as_array) {
-                                            for a in admins {
-                                                if let Some(aid) = a.as_str() {
-                                                    let aid_s = aid.to_string();
-                                                    if !member_uids.contains(&aid_s) {
-                                                        member_uids.push(aid_s.clone());
-                                                    }
-                                                    if !admin_ids.contains(&aid_s) {
-                                                        admin_ids.push(aid_s);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        let mut profiles = serde_json::Map::new();
-                                        for chunk in member_uids.chunks(50) {
+                                        let (uids, creator, admins) = crate::member_index::group_member_uids(info);
+                                        let mut profiles = std::collections::HashMap::new();
+                                        for chunk in uids.chunks(50) {
                                             if let Ok(mp) = crate::chat::get_mini_profiles(&s, chunk).await {
                                                 for (k, v) in mp {
-                                                    profiles.insert(k, v);
+                                                    profiles.insert(k, crate::member_index::profile_name_avatar(&v));
                                                 }
                                             }
                                         }
-                                        let mut members = Vec::new();
-                                        for uid in &member_uids {
-                                            let mut m_name = "Thành viên".to_string();
-                                            let mut m_ava = None;
-                                            if let Some(p) = profiles.get(uid) {
-                                                if let Some(n) = crate::chat::pick_str(p, &["displayName", "zaloName", "name"]) {
-                                                    if !n.is_empty() {
-                                                        m_name = n;
-                                                    }
-                                                }
-                                                if let Some(a) = crate::chat::pick_str(p, &["avatar", "avt"]) {
-                                                    if !a.is_empty() && !a.ends_with("/default") {
-                                                        m_ava = Some(a);
-                                                    }
+                                        let members = crate::member_index::members_from(&uids, &creator, &admins, &profiles);
+                                        // Opening a group also refreshes it in the "Chung nhóm" search.
+                                        if !profiles.is_empty() {
+                                            if let Some(uin) = s.login.as_ref().map(|l| l.uin.clone()) {
+                                                let db = crate::store::db_path_for_account(&uin);
+                                                if let Ok(mut st) = crate::store::MessageStore::open_no_migrate(&db) {
+                                                    let _ = st.save_group_directory(&group_id, &members);
                                                 }
                                             }
-                                            let role = if uid == &creator_id {
-                                                "creator".to_string()
-                                            } else if admin_ids.contains(uid) {
-                                                "admin".to_string()
-                                            } else {
-                                                "member".to_string()
-                                            };
-                                            members.push(crate::chat::SidebarMember {
-                                                id: uid.clone(),
-                                                name: m_name,
-                                                avatar: m_ava,
-                                                role,
-                                            });
                                         }
                                         let _ = gui_tx_clone.send(GuiEvent::GroupMembersLoaded {
                                             group_id,
@@ -6224,10 +6180,16 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                         return;
                                     }
                                 }
-                                let _ = gui_tx_clone.send(GuiEvent::GroupMembersLoaded {
-                                    group_id,
-                                    members: Vec::new(),
-                                });
+                                // Offline or refused: show the list cached for search, if any.
+                                let members = s
+                                    .login
+                                    .as_ref()
+                                    .and_then(|l| {
+                                        let db = crate::store::db_path_for_account(&l.uin);
+                                        crate::store::MessageStore::open_no_migrate(&db).ok()?.group_directory_of(&group_id).ok()
+                                    })
+                                    .unwrap_or_default();
+                                let _ = gui_tx_clone.send(GuiEvent::GroupMembersLoaded { group_id, members });
                                 ctx_clone.request_repaint();
                             });
                         }
@@ -6531,14 +6493,46 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 ctx_clone.request_repaint();
                             });
                         }
-                        WorkerCmd::FetchLastSeen(tids) => {
+                        WorkerCmd::IndexGroupMembers(group_ids) => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
-                                let (groups, users): (Vec<String>, Vec<String>) =
-                                    tids.into_iter().partition(|t| t.starts_with('g'));
-                                let groups: Vec<String> = groups.into_iter().map(|g| g[1..].to_string()).collect();
+                                let s = session_clone.lock().await.clone();
+                                let Some(uin) = s.login.as_ref().map(|l| l.uin.clone()) else { return };
+                                let db = crate::store::db_path_for_account(&uin);
+                                let publish = || {
+                                    let rows = crate::store::MessageStore::open(&db)
+                                        .and_then(|st| st.load_group_directory())
+                                        .unwrap_or_default();
+                                    let _ = gui_tx_clone.send(GuiEvent::MemberIndexReady(
+                                        crate::member_index::MemberIndex::build(rows),
+                                    ));
+                                    ctx_clone.request_repaint();
+                                };
+                                publish();
+                                match crate::people_api::list_aliases(&s).await {
+                                    Ok(a) => {
+                                        let _ = gui_tx_clone.send(GuiEvent::AliasesLoaded(a));
+                                        ctx_clone.request_repaint();
+                                    }
+                                    Err(e) => eprintln!("[alias] {e}"),
+                                }
+                                match crate::member_index::refresh(&s, &db, &group_ids).await {
+                                    Ok(true) => publish(),
+                                    Ok(false) => {}
+                                    Err(e) => {
+                                        eprintln!("[member_index] {e}");
+                                        publish();
+                                    }
+                                }
+                            });
+                        }
+                        WorkerCmd::FetchLastSeen { groups, users } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
                                 let mut all = Vec::new();
                                 for i in 0..groups.len().max(users.len()).div_ceil(50) {
                                     let g = &groups[(i * 50).min(groups.len())..((i + 1) * 50).min(groups.len())];

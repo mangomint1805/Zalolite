@@ -27,6 +27,7 @@ pub(crate) enum GroupAdminOp {
     CreatePoll { group_id: String, question: String, options: Vec<String>, multi: bool, allow_add: bool, anonymous: bool },
     Block { uid: String, name: String, blocked: bool },
     Unfriend { uid: String, name: String },
+    People(super::people_dialogs::PeopleOp),
 }
 
 /// Run one [`GroupAdminOp`]; `Ok` carries the new group ID or the current invite link.
@@ -64,6 +65,7 @@ pub(crate) async fn run_group_admin_op(
             crate::chat::set_user_blocked(s, uid, *blocked).await.map(|_| None)
         }
         GroupAdminOp::Unfriend { uid, .. } => crate::chat::remove_friend(s, uid).await.map(|_| None),
+        GroupAdminOp::People(op) => super::people_dialogs::run_people_op(s, op).await,
     }
 }
 
@@ -119,6 +121,7 @@ pub(crate) enum GroupAdminUi {
         uid: String,
         name: String,
     },
+    People(super::people_dialogs::PeopleUi),
 }
 
 /// Invite-link state per group shown in the link dialog.
@@ -129,13 +132,13 @@ pub(crate) struct GroupLinkState {
     pub error: Option<String>,
 }
 
-fn send_op(op: GroupAdminOp) {
+pub(super) fn send_op(op: GroupAdminOp) {
     if let Some(tx) = WORKER_TX.get() {
         let _ = tx.send(WorkerCmd::GroupAdmin(op));
     }
 }
 
-fn dialog_frame(pal: &ThemePalette) -> egui::Frame {
+pub(super) fn dialog_frame(pal: &ThemePalette) -> egui::Frame {
     egui::Frame::none()
         .fill(pal.bg_elevated)
         .rounding(Rounding::same(12.0))
@@ -143,7 +146,7 @@ fn dialog_frame(pal: &ThemePalette) -> egui::Frame {
         .inner_margin(Margin::same(18.0))
 }
 
-fn secondary_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str) -> bool {
+pub(super) fn secondary_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str) -> bool {
     ui.add(
         egui::Button::new(RichText::new(text).color(pal.text_primary))
             .fill(pal.bg_input)
@@ -155,10 +158,10 @@ fn secondary_button(ui: &mut egui::Ui, pal: &ThemePalette, text: &str) -> bool {
     .clicked()
 }
 
-fn primary_button(ui: &mut egui::Ui, fill: Color32, fg: Color32, text: &str, enabled: bool) -> bool {
+pub(super) fn primary_button(ui: &mut egui::Ui, fill: Color32, fg: Color32, text: &str, enabled: bool) -> bool {
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(text).color(fg).strong())
+        egui::Button::new(RichText::new(text).color(fg).family(crate::gui::theme::font_family_semibold()))
             .fill(fill)
             .rounding(Rounding::same(8.0))
             .min_size(Vec2::new(104.0, 32.0)),
@@ -190,6 +193,7 @@ impl ZaloGuiApp {
     /// Apply a finished [`GroupAdminOp`] to local state and tell the user.
     pub(super) fn on_group_admin_done(&mut self, op: GroupAdminOp, result: Result<Option<String>, String>) {
         match (op, result) {
+            (GroupAdminOp::People(op), result) => self.on_people_op_done(op, result),
             (GroupAdminOp::Link { group_id, .. }, Ok(link)) => {
                 self.group_links.insert(
                     group_id,
@@ -244,7 +248,13 @@ impl ZaloGuiApp {
                 self.show_toast(format!("⏰ Đã tạo nhắc hẹn \"{}\"", title.trim()));
             }
             (GroupAdminOp::CreatePoll { .. }, Ok(_)) => self.show_toast("📊 Đã tạo bình chọn"),
-            (GroupAdminOp::Block { name, blocked, .. }, Ok(_)) => {
+            (GroupAdminOp::Block { uid, name, blocked }, Ok(_)) => {
+                if let Some(st) = self.contact_lists.get_mut(&crate::people_api::ContactList::Blocked) {
+                    st.items.retain(|e| e.id != uid);
+                    if blocked {
+                        st.items.push(crate::people_api::ContactEntry { id: uid, name: name.clone(), ..Default::default() });
+                    }
+                }
                 self.show_toast(if blocked {
                     format!("Đã chặn tin nhắn từ {name}")
                 } else {
@@ -266,6 +276,7 @@ impl ZaloGuiApp {
                     GroupAdminOp::Kick { .. } => "Xóa thành viên",
                     GroupAdminOp::Disperse { .. } => "Giải tán nhóm",
                     GroupAdminOp::Link { .. } => "Link nhóm",
+                    GroupAdminOp::People(_) => "Thao tác",
                 };
                 self.show_toast(format!("{what} thất bại: {err}"));
             }
@@ -298,25 +309,25 @@ impl ZaloGuiApp {
         let width = (ctx.screen_rect().width() - 32.0).clamp(280.0, 420.0);
         let mut state = std::mem::take(&mut self.group_admin_ui);
         let mut keep_open = !ctx.input(|i| i.key_pressed(Key::Escape));
+        if !matches!(state, GroupAdminUi::Closed) {
+            // Dim everything behind the dialog.
+            ctx.layer_painter(egui::LayerId::new(egui::Order::PanelResizeLine, egui::Id::new("group_admin_scrim")))
+                .rect_filled(ctx.screen_rect(), Rounding::ZERO, Color32::from_black_alpha(90));
+        }
         match &mut state {
             GroupAdminUi::Closed => keep_open = false,
+            GroupAdminUi::People(people) => keep_open &= self.render_people_dialog(ctx, pal, width, people),
             GroupAdminUi::Create { name, query, selected } => {
-                let mut friends: Vec<(String, String)> = self
-                    .threads
-                    .iter()
-                    .filter(|t| !t.is_group && !t.id.is_empty() && !t.name.contains("Cloud của tôi"))
-                    .filter(|t| t.id.bytes().all(|b| b.is_ascii_digit()) && t.id != self.user_uin)
-                    .map(|t| (t.id.clone(), t.name.clone()))
-                    .collect();
-                friends.sort_by_key(|f| f.1.to_lowercase());
+                let friends = self.pickable_friends();
                 egui::Window::new("Tạo nhóm")
+                    .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                     .fixed_size(Vec2::new(width, 0.0))
                     .frame(dialog_frame(pal))
                     .show(ctx, |ui| {
-                        ui.label(RichText::new("Tạo nhóm").size(15.0).strong().color(pal.text_primary));
+                        ui.label(RichText::new("Tạo nhóm").size(16.0).family(crate::gui::theme::font_family_semibold()).color(pal.text_primary));
                         ui.add_space(8.0);
                         ui.add(
                             egui::TextEdit::singleline(name)
@@ -324,36 +335,11 @@ impl ZaloGuiApp {
                                 .desired_width(f32::INFINITY),
                         );
                         ui.add_space(6.0);
-                        ui.add(
-                            egui::TextEdit::singleline(query)
-                                .hint_text("🔍 Tìm bạn bè…")
-                                .desired_width(f32::INFINITY),
-                        );
-                        ui.add_space(6.0);
-                        let q = query.trim().to_lowercase();
-                        egui::ScrollArea::vertical()
-                            .id_salt("group_create_members")
-                            .max_height(260.0)
-                            .auto_shrink([false, true])
-                            .show(ui, |ui| {
-                                for (id, fname) in friends
-                                    .iter()
-                                    .filter(|(_, n)| q.is_empty() || n.to_lowercase().contains(&q))
-                                {
-                                    let mut on = selected.contains(id);
-                                    if ui.checkbox(&mut on, RichText::new(fname).color(pal.text_primary)).changed() {
-                                        if on {
-                                            selected.insert(id.clone());
-                                        } else {
-                                            selected.remove(id);
-                                        }
-                                    }
-                                }
-                            });
+                        self.people_picker(ui, pal, "group_create_members", &friends, query, selected);
                         ui.add_space(10.0);
                         ui.label(
                             RichText::new(format!("Đã chọn {} người", selected.len()))
-                                .size(12.0)
+                                .size(13.0)
                                 .color(pal.text_secondary),
                         );
                         ui.add_space(8.0);
@@ -375,13 +361,14 @@ impl ZaloGuiApp {
             }
             GroupAdminUi::Rename { group_id, name } => {
                 egui::Window::new("Đổi tên nhóm")
+                    .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                     .fixed_size(Vec2::new(width, 0.0))
                     .frame(dialog_frame(pal))
                     .show(ctx, |ui| {
-                        ui.label(RichText::new("Đổi tên nhóm").size(15.0).strong().color(pal.text_primary));
+                        ui.label(RichText::new("Đổi tên nhóm").size(16.0).family(crate::gui::theme::font_family_semibold()).color(pal.text_primary));
                         ui.add_space(8.0);
                         let resp = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
                         let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
@@ -406,6 +393,7 @@ impl ZaloGuiApp {
             GroupAdminUi::Link { group_id, group_name } => {
                 let st = self.group_links.get(group_id.as_str()).cloned().unwrap_or_default();
                 egui::Window::new("Link tham gia nhóm")
+                    .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
@@ -415,7 +403,7 @@ impl ZaloGuiApp {
                         ui.label(
                             RichText::new(format!("Link tham gia \"{group_name}\""))
                                 .size(15.0)
-                                .strong()
+                                .family(crate::gui::theme::font_family_semibold())
                                 .color(pal.text_primary),
                         );
                         ui.add_space(10.0);
@@ -462,6 +450,7 @@ impl ZaloGuiApp {
             }
             GroupAdminUi::ConfirmDisperse { group_id, group_name } => {
                 egui::Window::new("Giải tán nhóm")
+                    .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
@@ -470,8 +459,8 @@ impl ZaloGuiApp {
                     .show(ctx, |ui| {
                         ui.label(
                             RichText::new(format!("Giải tán nhóm \"{group_name}\"?"))
-                                .size(14.5)
-                                .strong()
+                                .size(14.0)
+                                .family(crate::gui::theme::font_family_semibold())
                                 .color(pal.text_primary),
                         );
                         ui.add_space(6.0);
@@ -479,7 +468,7 @@ impl ZaloGuiApp {
                             RichText::new(
                                 "Mọi thành viên sẽ bị xóa khỏi nhóm và tin nhắn nhóm sẽ mất. Chỉ trưởng nhóm làm được. Không thể hoàn tác.",
                             )
-                            .size(12.5)
+                            .size(13.0)
                             .color(pal.text_secondary),
                         );
                         ui.add_space(14.0);
@@ -498,6 +487,7 @@ impl ZaloGuiApp {
             }
             GroupAdminUi::ConfirmKick { group_id, member_id, member_name } => {
                 egui::Window::new("Xóa thành viên")
+                    .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
@@ -506,8 +496,8 @@ impl ZaloGuiApp {
                     .show(ctx, |ui| {
                         ui.label(
                             RichText::new(format!("Xóa {member_name} khỏi nhóm?"))
-                                .size(14.5)
-                                .strong()
+                                .size(14.0)
+                                .family(crate::gui::theme::font_family_semibold())
                                 .color(pal.text_primary),
                         );
                         ui.add_space(14.0);
@@ -530,16 +520,17 @@ impl ZaloGuiApp {
             }
             GroupAdminUi::Reminder { thread_id, is_group, title, when, repeat, error } => {
                 egui::Window::new("Tạo nhắc hẹn")
+                    .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                     .fixed_size(Vec2::new(width, 0.0))
                     .frame(dialog_frame(pal))
                     .show(ctx, |ui| {
-                        ui.label(RichText::new("⏰ Tạo nhắc hẹn").size(15.0).strong().color(pal.text_primary));
+                        ui.label(RichText::new("Tạo nhắc hẹn").size(16.0).family(crate::gui::theme::font_family_semibold()).color(pal.text_primary));
                         ui.label(
                             RichText::new("Lưu trên máy chủ Zalo: tới giờ cả cuộc trò chuyện được nhắc, dù máy tính tắt.")
-                                .size(11.5)
+                                .size(12.0)
                                 .color(pal.text_secondary),
                         );
                         ui.add_space(8.0);
@@ -556,7 +547,7 @@ impl ZaloGuiApp {
                         );
                         ui.add_space(6.0);
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(RichText::new("Lặp lại:").size(12.5).color(pal.text_secondary));
+                            ui.label(RichText::new("Lặp lại:").size(13.0).color(pal.text_secondary));
                             for (v, label) in [(0, "Không"), (1, "Hằng ngày"), (2, "Hằng tuần"), (3, "Hằng tháng")] {
                                 ui.selectable_value(repeat, v, label);
                             }
@@ -566,12 +557,12 @@ impl ZaloGuiApp {
                         if let Ok(ts) = &parsed {
                             ui.label(
                                 RichText::new(format!("→ {}", crate::scheduler::format_schedule_time(*ts)))
-                                    .size(12.0)
+                                    .size(13.0)
                                     .color(pal.primary_hover),
                             );
                         }
                         if let Some(e) = error {
-                            ui.label(RichText::new(e.as_str()).size(12.0).color(pal.danger));
+                            ui.label(RichText::new(e.as_str()).size(13.0).color(pal.danger));
                         }
                         ui.add_space(12.0);
                         ui.horizontal(|ui| {
@@ -602,13 +593,14 @@ impl ZaloGuiApp {
             }
             GroupAdminUi::Poll { group_id, question, options, multi, allow_add, anonymous } => {
                 egui::Window::new("Tạo bình chọn")
+                    .title_bar(false)
                     .collapsible(false)
                     .resizable(false)
                     .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
                     .fixed_size(Vec2::new(width, 0.0))
                     .frame(dialog_frame(pal))
                     .show(ctx, |ui| {
-                        ui.label(RichText::new("📊 Tạo bình chọn").size(15.0).strong().color(pal.text_primary));
+                        ui.label(RichText::new("Tạo bình chọn").size(16.0).family(crate::gui::theme::font_family_semibold()).color(pal.text_primary));
                         ui.add_space(8.0);
                         ui.add(
                             egui::TextEdit::singleline(question)
@@ -682,11 +674,11 @@ impl ZaloGuiApp {
                     .fixed_size(Vec2::new(width, 0.0))
                     .frame(dialog_frame(pal))
                     .show(ctx, |ui| {
-                        ui.label(RichText::new(&title).size(14.5).strong().color(pal.text_primary));
+                        ui.label(RichText::new(&title).size(14.0).family(crate::gui::theme::font_family_semibold()).color(pal.text_primary));
                         if *block {
                             ui.label(
                                 RichText::new("Người này sẽ không nhắn tin hay gọi cho anh được nữa.")
-                                    .size(12.0)
+                                    .size(13.0)
                                     .color(pal.text_secondary),
                             );
                         }
@@ -714,7 +706,7 @@ impl ZaloGuiApp {
                     .fixed_size(Vec2::new(width, 0.0))
                     .frame(dialog_frame(pal))
                     .show(ctx, |ui| {
-                        ui.label(RichText::new(format!("Hủy kết bạn với {name}?")).size(14.5).strong().color(pal.text_primary));
+                        ui.label(RichText::new(format!("Hủy kết bạn với {name}?")).size(14.0).family(crate::gui::theme::font_family_semibold()).color(pal.text_primary));
                         ui.add_space(14.0);
                         ui.horizontal(|ui| {
                             if secondary_button(ui, pal, "Hủy") {

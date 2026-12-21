@@ -507,7 +507,7 @@ fn render_settings_panel_error(
             ctx.request_repaint_after(Duration::from_millis(500));
         }
         ui.add_space(6.0);
-        ui.label(RichText::new(err).color(pal.danger_text).size(12.2));
+        ui.label(RichText::new(err).color(pal.danger_text).size(13.0));
     }
 }
 
@@ -525,13 +525,13 @@ fn render_show_toggle_button(
     };
     let btn = egui::Button::new(
         RichText::new(label)
-            .size(11.4)
+            .size(12.0)
             .color(if *show_passcode {
                 active_fg
             } else {
                 pal.text_secondary
             })
-            .strong(),
+            .family(crate::gui::theme::font_family_semibold()),
     )
     .fill(if *show_passcode {
         pal.primary.linear_multiply(0.14)
@@ -568,7 +568,7 @@ fn render_field_header(
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(label)
-                .font(FontId::new(12.2, font_family_semibold()))
+                .font(FontId::new(13.0, font_family_semibold()))
                 .color(pal.text_primary),
         );
         if let Some(st) = status {
@@ -590,14 +590,14 @@ fn render_field_header(
                     ValidationTone::Muted => (pal.text_muted, Color32::TRANSPARENT),
                 };
                 if bg == Color32::TRANSPARENT {
-                    ui.label(RichText::new(&st.text).color(fg).size(11.3));
+                    ui.label(RichText::new(&st.text).color(fg).size(12.0));
                 } else {
                     egui::Frame::none()
                         .fill(bg)
                         .rounding(Rounding::same(6.0))
                         .inner_margin(Margin::symmetric(7.0, 2.0))
                         .show(ui, |ui| {
-                            ui.label(RichText::new(&st.text).color(fg).size(11.3).strong());
+                            ui.label(RichText::new(&st.text).color(fg).size(12.0).family(crate::gui::theme::font_family_semibold()));
                         });
                 }
             });
@@ -616,7 +616,7 @@ fn render_segmented_mode_selector(
     let prev = *mode;
     ui.label(
         RichText::new(label)
-            .font(FontId::new(12.2, font_family_semibold()))
+            .font(FontId::new(13.0, font_family_semibold()))
             .color(pal.text_primary),
     );
     ui.add_space(4.0);
@@ -655,9 +655,9 @@ fn render_segmented_mode_selector(
                         pal.text_secondary
                     };
                     let font = if active {
-                        FontId::new(12.4, font_family_semibold())
+                        FontId::new(13.0, font_family_semibold())
                     } else {
-                        FontId::proportional(12.4)
+                        FontId::proportional(13.0)
                     };
                     ui.painter()
                         .text(rect.center(), Align2::CENTER_CENTER, title, font, fg);
@@ -853,7 +853,7 @@ fn render_pin4_entry(
                         rect.center(),
                         Align2::CENTER_CENTER,
                         "●",
-                        FontId::proportional(17.0),
+                        FontId::proportional(18.0),
                         pal.primary,
                     );
                 }
@@ -893,7 +893,7 @@ fn render_pin4_entry(
         };
         let helper_galley = ui.painter().layout_no_wrap(
             helper_txt.to_string(),
-            FontId::proportional(11.8),
+            FontId::proportional(12.0),
             pal.text_muted,
         );
         let strip_w = helper_galley.size().x + 8.0 + 42.0;
@@ -906,7 +906,7 @@ fn render_pin4_entry(
                     egui::Label::new(
                         RichText::new(helper_txt)
                             .color(pal.text_muted)
-                            .size(11.8),
+                            .size(12.0),
                     )
                     .sense(Sense::click()),
                 )
@@ -1025,8 +1025,8 @@ fn render_submit_button(
     let btn = egui::Button::new(
         RichText::new(label)
             .color(text_col)
-            .size(12.8)
-            .strong(),
+            .size(13.0)
+            .family(crate::gui::theme::font_family_semibold()),
     )
     .fill(fill)
     .stroke(stroke)
@@ -1184,7 +1184,7 @@ fn render_setup_quick_defaults(
                 Pos2::new(hdr_rect.left() + 2.0, hdr_rect.center().y),
                 Align2::LEFT_CENTER,
                 "Tuỳ chọn tự khoá nhanh",
-                FontId::new(12.0, font_family_semibold()),
+                FontId::new(13.0, font_family_semibold()),
                 pal.text_primary,
             );
             let chev = if state.auto_options_expanded {
@@ -1208,14 +1208,14 @@ fn render_setup_quick_defaults(
 
             if !state.auto_options_expanded {
                 ui.add_space(2.0);
-                ui.label(RichText::new(summary).color(pal.text_muted).size(11.3));
+                ui.label(RichText::new(summary).color(pal.text_muted).size(12.0));
             } else {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("Tự khoá khi máy ngủ")
                             .color(pal.text_primary)
-                            .size(12.4),
+                            .size(13.0),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         render_toggle_switch(ui, &mut state.lock_on_sleep, pal);
@@ -1225,7 +1225,7 @@ fn render_setup_quick_defaults(
                 ui.label(
                     RichText::new("Tự khoá khi không thao tác")
                         .color(pal.text_primary)
-                        .size(12.4),
+                        .size(13.0),
                 );
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
@@ -1234,13 +1234,13 @@ fn render_setup_quick_defaults(
                         let active = state.idle_timeout_secs == preset;
                         let btn = egui::Button::new(
                             RichText::new(idle_timeout_label(preset))
-                                .size(11.6)
+                                .size(12.0)
                                 .color(if active {
                                     pal.primary_fg
                                 } else {
                                     pal.text_secondary
                                 })
-                                .strong(),
+                                .family(crate::gui::theme::font_family_semibold()),
                         )
                         .fill(if active { pal.primary } else { pal.bg_input })
                         .stroke(Stroke::new(
@@ -1262,7 +1262,7 @@ fn render_setup_quick_defaults(
                     ui.label(
                         RichText::new("Ẩn nội dung thông báo khi khoá")
                             .color(pal.text_primary)
-                            .size(12.4),
+                            .size(13.0),
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         render_toggle_switch(ui, &mut state.hide_notifications_when_locked, pal);
@@ -1386,7 +1386,7 @@ impl ZaloGuiApp {
                                     ui.vertical(|ui| {
                                         ui.label(
                                             RichText::new("Thiết lập khoá bảo mật")
-                                                .font(FontId::new(15.5, font_family_semibold()))
+                                                .font(FontId::new(15.0, font_family_semibold()))
                                                 .color(pal.text_primary),
                                         );
                                         ui.label(
@@ -1394,7 +1394,7 @@ impl ZaloGuiApp {
                                                 "Bảo vệ ứng dụng bằng PIN 4 số hoặc mật khẩu riêng.",
                                             )
                                             .color(pal.text_secondary)
-                                            .size(11.8),
+                                            .size(12.0),
                                         );
                                     });
                                     ui.with_layout(Layout::right_to_left(Align::Min), |ui| {
@@ -1471,7 +1471,7 @@ impl ZaloGuiApp {
                                     ui.label(
                                         RichText::new(err)
                                             .color(pal.danger_text)
-                                            .size(12.2),
+                                            .size(13.0),
                                     );
                                 }
 
@@ -1626,7 +1626,7 @@ impl ZaloGuiApp {
                                                 "Nhập mã khoá để tiếp tục ({cmd_label} để khoá nhanh)"
                                             ))
                                             .color(pal.text_secondary)
-                                            .size(12.3),
+                                            .size(13.0),
                                         );
                                         ui.add_space(16.0);
 
@@ -1642,7 +1642,7 @@ impl ZaloGuiApp {
                                                             "Tệp cấu hình app_lock.json không đọc được hoặc đã bị hỏng. Vui lòng chọn \"Quên mã khoá? Đăng xuất\" bên dưới để đặt lại phiên đăng nhập.",
                                                         )
                                                         .color(pal.danger_text)
-                                                        .size(12.2),
+                                                        .size(13.0),
                                                     );
                                                 });
                                             ui.add_space(12.0);
@@ -1659,8 +1659,8 @@ impl ZaloGuiApp {
                                                             "Quá nhiều lần nhập sai — thử lại sau {lockout_rem} giây"
                                                         ))
                                                         .color(pal.danger_text)
-                                                        .size(12.8)
-                                                        .strong(),
+                                                        .size(13.0)
+                                                        .family(crate::gui::theme::font_family_semibold()),
                                                     );
                                                 });
                                             ui.add_space(12.0);
@@ -1765,8 +1765,8 @@ impl ZaloGuiApp {
                                                                     } else {
                                                                         pal.text_secondary
                                                                     })
-                                                                    .size(13.5)
-                                                                    .strong(),
+                                                                    .size(14.0)
+                                                                    .family(crate::gui::theme::font_family_semibold()),
                                                             )
                                                             .fill(if ready {
                                                                 pal.primary
@@ -1824,7 +1824,7 @@ impl ZaloGuiApp {
                                                 ui.label(
                                                     RichText::new(err)
                                                         .color(pal.danger_text)
-                                                        .size(12.2),
+                                                        .size(13.0),
                                                 );
                                             }
                                             ui.add_space(12.0);
@@ -1855,8 +1855,8 @@ impl ZaloGuiApp {
                                                         egui::Button::new(
                                                             RichText::new(action_txt)
                                                                 .color(pal.primary_fg)
-                                                                .size(12.0)
-                                                                .strong(),
+                                                                .size(13.0)
+                                                                .family(crate::gui::theme::font_family_semibold()),
                                                         )
                                                         .fill(pal.danger)
                                                         .rounding(Rounding::same(6.0))
@@ -1867,7 +1867,7 @@ impl ZaloGuiApp {
                                                                 egui::Label::new(
                                                                     RichText::new(strip_txt)
                                                                         .color(pal.text_primary)
-                                                                        .size(12.2),
+                                                                        .size(13.0),
                                                                 )
                                                                 .wrap(),
                                                             );
@@ -1908,7 +1908,7 @@ impl ZaloGuiApp {
                                                                                 .color(
                                                                                     pal.text_primary,
                                                                                 )
-                                                                                .size(12.2),
+                                                                                .size(13.0),
                                                                             )
                                                                             .wrap(),
                                                                         );
@@ -1940,7 +1940,7 @@ impl ZaloGuiApp {
                                                 egui::Button::new(
                                                     RichText::new("Quên mã khoá? Đăng xuất")
                                                         .color(pal.link_text)
-                                                        .size(12.2),
+                                                        .size(13.0),
                                                 )
                                                 .frame(false),
                                             )
@@ -1963,15 +1963,15 @@ impl ZaloGuiApp {
                                                             "Thao tác này sẽ đăng xuất toàn bộ tài khoản đang lưu trên thiết bị để gỡ khoá. Lịch sử tin nhắn SQLite (accounts/*_history.db) vẫn được giữ nguyên.",
                                                         )
                                                         .color(pal.text_secondary)
-                                                        .size(11.8),
+                                                        .size(12.0),
                                                     );
                                                     ui.add_space(8.0);
                                                     ui.horizontal(|ui| {
                                                         let confirm_btn = egui::Button::new(
                                                             RichText::new("Xác nhận đăng xuất")
                                                                 .color(pal.primary_fg)
-                                                                .size(12.2)
-                                                                .strong(),
+                                                                .size(13.0)
+                                                                .family(crate::gui::theme::font_family_semibold()),
                                                         )
                                                         .fill(pal.danger)
                                                         .rounding(Rounding::same(6.0));
@@ -1997,7 +1997,7 @@ impl ZaloGuiApp {
                                                             .button(
                                                                 RichText::new("Huỷ")
                                                                     .color(pal.text_primary)
-                                                                    .size(12.2),
+                                                                    .size(13.0),
                                                             )
                                                             .on_hover_cursor(
                                                                 CursorIcon::PointingHand,
@@ -2080,8 +2080,8 @@ impl ZaloGuiApp {
         ui.label(
             RichText::new("Khoá bảo mật (App Lock)")
                 .color(pal.text_primary)
-                .size(13.5)
-                .strong(),
+                .size(14.0)
+                .family(crate::gui::theme::font_family_semibold()),
         );
         ui.add_space(6.0);
 
@@ -2106,14 +2106,14 @@ impl ZaloGuiApp {
                                 "Bảo vệ ứng dụng bằng mã PIN 4 số hoặc mật khẩu khi khởi động, máy ngủ, hoặc không thao tác.",
                             )
                             .color(pal.text_secondary)
-                            .size(12.2),
+                            .size(13.0),
                         );
                         ui.add_space(10.0);
                         let enable_btn = egui::Button::new(
                             RichText::new("Bật khoá bảo mật")
                                 .color(pal.primary_fg)
-                                .size(12.5)
-                                .strong(),
+                                .size(13.0)
+                                .family(crate::gui::theme::font_family_semibold()),
                         )
                         .fill(pal.primary)
                         .stroke(Stroke::NONE)
@@ -2213,7 +2213,7 @@ impl ZaloGuiApp {
                             }
                             let cancel_btn = egui::Button::new(
                                 RichText::new("Huỷ")
-                                    .size(12.5)
+                                    .size(13.0)
                                     .color(pal.text_primary),
                             )
                             .fill(secondary_fill)
@@ -2248,8 +2248,8 @@ impl ZaloGuiApp {
                         ui.label(
                             RichText::new(mode_label)
                                 .color(pal.accent_online)
-                                .size(12.8)
-                                .strong(),
+                                .size(13.0)
+                                .family(crate::gui::theme::font_family_semibold()),
                         );
                     });
                     ui.add_space(6.0);
@@ -2257,8 +2257,8 @@ impl ZaloGuiApp {
                         let lock_btn = egui::Button::new(
                             RichText::new(format!("Khoá ngay ({quick_lock_shortcut})"))
                                 .color(pal.primary_fg)
-                                .size(12.5)
-                                .strong(),
+                                .size(13.0)
+                                .family(crate::gui::theme::font_family_semibold()),
                         )
                         .fill(pal.primary)
                         .stroke(Stroke::NONE)
@@ -2275,7 +2275,7 @@ impl ZaloGuiApp {
                         let changing_active =
                             self.app_lock_ui.settings_action == AppLockSettingsAction::Changing;
                         let change_btn = egui::Button::new(
-                            RichText::new("Đổi mã khoá").size(12.5).color(if changing_active {
+                            RichText::new("Đổi mã khoá").size(13.0).color(if changing_active {
                                 pal.primary_hover
                             } else {
                                 pal.text_primary
@@ -2311,7 +2311,7 @@ impl ZaloGuiApp {
                         let disabling_active =
                             self.app_lock_ui.settings_action == AppLockSettingsAction::Disabling;
                         let disable_btn = egui::Button::new(
-                            RichText::new("Tắt khoá bảo mật").size(12.5).color(
+                            RichText::new("Tắt khoá bảo mật").size(13.0).color(
                                 if disabling_active {
                                     pal.danger_text
                                 } else {
@@ -2523,7 +2523,7 @@ impl ZaloGuiApp {
                         ui.label(
                             RichText::new("Nhập mã khoá hiện tại để tắt Khoá bảo mật.")
                                 .color(pal.text_secondary)
-                                .size(12.2),
+                                .size(13.0),
                         );
                         ui.add_space(8.0);
                         let cur_status = evaluate_current_field_status(

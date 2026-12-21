@@ -53,6 +53,8 @@ pub(crate) enum PollCardAction {
     Toggle(i64),
     Submit(Vec<i64>),
     CancelDraft,
+    /// Close the poll; only its creator can.
+    Lock,
 }
 
 impl ZaloGuiApp {
@@ -99,6 +101,9 @@ impl ZaloGuiApp {
                     });
                 }
                 PollCardAction::CancelDraft => st.draft = None,
+                PollCardAction::Lock => super::group_admin::send_op(super::group_admin::GroupAdminOp::People(
+                    super::people_dialogs::PeopleOp::LockPoll { poll_id },
+                )),
             }
         }
     }
@@ -162,8 +167,8 @@ pub(super) fn render_poll_card(
                 ui.vertical(|ui| {
                     ui.label(
                         RichText::new("BÌNH CHỌN")
-                            .size(10.5)
-                            .strong()
+                            .size(11.0)
+                            .family(crate::gui::theme::font_family_semibold())
                             .color(pal.text_muted),
                     );
                     let detail = state.and_then(|s| s.detail.as_ref());
@@ -174,8 +179,8 @@ pub(super) fn render_poll_card(
                     ui.add(
                         egui::Label::new(
                             RichText::new(question.trim())
-                                .size(14.5)
-                                .strong()
+                                .size(14.0)
+                                .family(crate::gui::theme::font_family_semibold())
                                 .color(pal.text_primary),
                         )
                         .wrap(),
@@ -195,7 +200,7 @@ pub(super) fn render_poll_card(
                                 ui.spinner();
                                 ui.label(
                                     RichText::new("Đang tải bình chọn…")
-                                        .size(12.5)
+                                        .size(13.0)
                                         .color(pal.text_secondary),
                                 );
                             });
@@ -208,7 +213,7 @@ pub(super) fn render_poll_card(
                                         "Có lỗi xảy ra khi lấy thông tin bình chọn ({})",
                                         st.error.as_deref().unwrap_or_default()
                                     ))
-                                    .size(12.5)
+                                    .size(13.0)
                                     .color(pal.danger_text),
                                 )
                                 .wrap(),
@@ -257,7 +262,7 @@ fn render_poll_body(
     if !flags.is_empty() {
         ui.label(
             RichText::new(flags.join(" · "))
-                .size(11.5)
+                .size(12.0)
                 .color(pal.text_muted),
         );
     }
@@ -332,7 +337,7 @@ fn render_poll_body(
                 Pos2::new(rect.right() - 10.0, rect.center().y),
                 egui::Align2::RIGHT_CENTER,
                 count_text,
-                FontId::proportional(12.5),
+                FontId::proportional(13.0),
                 pal.text_secondary,
             );
         }
@@ -348,7 +353,7 @@ fn render_poll_body(
             ui.add(
                 egui::Label::new(
                     RichText::new(voter_line(&opt.voters, names, my_uid))
-                        .size(11.0)
+                        .size(12.0)
                         .color(pal.text_muted),
                 )
                 .wrap(),
@@ -372,7 +377,7 @@ fn render_poll_body(
                 format!("{voters} người bình chọn")
             }
         };
-        ui.label(RichText::new(summary).size(11.5).color(pal.text_secondary));
+        ui.label(RichText::new(summary).size(12.0).color(pal.text_secondary));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if st.voting {
                 ui.spinner();
@@ -386,7 +391,7 @@ fn render_poll_body(
                 };
                 ui.label(
                     RichText::new(format!("{icon} {}", b.label()))
-                        .size(11.5)
+                        .size(12.0)
                         .color(pal.text_muted),
                 );
                 return;
@@ -399,7 +404,7 @@ fn render_poll_body(
                 "Đổi lựa chọn"
             };
             let btn =
-                egui::Button::new(RichText::new(label).size(12.5).strong().color(if changed {
+                egui::Button::new(RichText::new(label).size(13.0).family(crate::gui::theme::font_family_semibold()).color(if changed {
                     pal.primary_fg
                 } else {
                     pal.text_muted
@@ -422,10 +427,25 @@ fn render_poll_body(
             }
         });
     });
+    if d.creator == my_uid && !d.closed {
+        ui.add_space(4.0);
+        let lock = egui::Button::new(
+            RichText::new(format!("{} Khóa bình chọn", lucide::LOCK)).size(13.0).color(pal.text_secondary),
+        )
+        .frame(false);
+        if ui
+            .add(lock)
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Không ai bình chọn thêm được nữa. Không mở lại được.")
+            .clicked()
+        {
+            action = Some(PollCardAction::Lock);
+        }
+    }
     if d.is_hide_vote_preview && block.is_none() {
         ui.label(
             RichText::new("Bạn không thể thay đổi lựa chọn sau khi bình chọn")
-                .size(11.0)
+                .size(12.0)
                 .color(pal.text_muted),
         );
     }

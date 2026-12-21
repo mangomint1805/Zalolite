@@ -296,9 +296,9 @@ pub(super) fn render_call_card_widget(
                 ui.add(
                     egui::Label::new(
                         RichText::new(&card.title)
-                            .size(13.8)
+                            .size(14.0)
                             .color(pal.text_primary)
-                            .strong(),
+                            .family(crate::gui::theme::font_family_semibold()),
                     )
                     .wrap(),
                 );
@@ -306,9 +306,9 @@ pub(super) fn render_call_card_widget(
                 ui.add(
                     egui::Label::new(
                         RichText::new(&card.status_badge)
-                            .size(11.8)
+                            .size(12.0)
                             .color(accent)
-                            .strong(),
+                            .family(crate::gui::theme::font_family_semibold()),
                     )
                     .wrap(),
                 );
@@ -316,7 +316,7 @@ pub(super) fn render_call_card_widget(
                     ui.add_space(3.0);
                     ui.add(
                         egui::Label::new(
-                            RichText::new(reason).size(11.2).color(pal.text_secondary),
+                            RichText::new(reason).size(12.0).color(pal.text_secondary),
                         )
                         .wrap(),
                     );
@@ -338,9 +338,9 @@ pub(super) fn render_call_card_widget(
         };
         let call_btn = egui::Button::new(
             RichText::new(btn_label)
-                .size(12.5)
+                .size(13.0)
                 .color(pal.primary_fg)
-                .strong(),
+                .family(crate::gui::theme::font_family_semibold()),
         )
         .fill(pal.primary)
         .stroke(Stroke::new(1.0_f32, pal.primary_hover))
@@ -980,11 +980,7 @@ fn render_contact_card(
     loading_stickers: &mut HashSet<String>,
     failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
 ) -> Option<BubbleAction> {
-    let card_fill = if pal.is_dark {
-        Color32::from_white_alpha(10)
-    } else {
-        Color32::from_black_alpha(12)
-    };
+    let card_fill = pal.link_text.gamma_multiply(if pal.is_dark { 0.10 } else { 0.06 });
     let card_w = max_text_width.clamp(200.0, 280.0);
     let mut button_clicked = false;
     let card = egui::Frame::none()
@@ -1041,16 +1037,21 @@ fn render_contact_card(
                         )
                         .truncate(),
                     );
-                    ui.label(RichText::new("Danh thiếp Zalo").size(12.0).color(meta_col));
+                    ui.label(RichText::new("Danh thiếp Zalo").size(13.0).color(meta_col));
                 });
             });
             ui.add_space(8.0);
-            let btn = egui::Button::new(RichText::new("Xem thông tin").size(12.5).color(pal.link_text))
-                .fill(pal.link_text.linear_multiply(0.12))
-                .stroke(Stroke::NONE)
-                .rounding(Rounding::same(6.0))
-                .min_size(Vec2::new(card_w - 20.0, 28.0));
-            if ui.add(btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            let (r, b) = ui.allocate_exact_size(Vec2::new(card_w - 20.0, 32.0), Sense::click());
+            let tint = if b.hovered() { 0.22 } else { 0.12 };
+            ui.painter().rect_filled(r, Rounding::same(8.0), pal.link_text.gamma_multiply(tint));
+            ui.painter().text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                "Xem thông tin",
+                FontId::proportional(13.0),
+                pal.link_text,
+            );
+            if b.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                 button_clicked = true;
             }
         });
@@ -1217,7 +1218,7 @@ pub(super) fn render_date_divider(ui: &mut egui::Ui, msg: &ChatMessage, pal: &Th
         let text_w = ui.fonts(|f| {
             f.layout_no_wrap(
                 label.clone(),
-                FontId::proportional(11.5),
+                FontId::proportional(12.0),
                 pal.text_secondary,
             )
             .size()
@@ -1240,13 +1241,13 @@ pub(super) fn render_date_divider(ui: &mut egui::Ui, msg: &ChatMessage, pal: &Th
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(label)
-                        .size(11.4)
+                        .size(12.0)
                         .color(if pal.is_dark {
                             Color32::from_rgb(215, 218, 224)
                         } else {
                             pal.text_secondary
                         })
-                        .strong(),
+                        .family(crate::gui::theme::font_family_semibold()),
                 );
             });
     });
@@ -1276,7 +1277,7 @@ pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pa
             if let Some(who) = who {
                 ui.label(
                     RichText::new(format!("{who} đã tạo nhắc hẹn mới"))
-                        .size(11.5)
+                        .size(12.0)
                         .color(pal.text_muted),
                 );
                 ui.add_space(4.0);
@@ -1294,12 +1295,12 @@ pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pa
                         ui.vertical(|ui| {
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(title).size(13.5).strong().color(pal.text_primary),
+                                    RichText::new(title).size(14.0).family(crate::gui::theme::font_family_semibold()).color(pal.text_primary),
                                 )
                                 .wrap(),
                             );
                             if !when.is_empty() {
-                                ui.label(RichText::new(when).size(12.0).color(pal.text_secondary));
+                                ui.label(RichText::new(when).size(13.0).color(pal.text_secondary));
                             }
                         });
                     });
@@ -1319,7 +1320,7 @@ pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pa
     let label = format!("{icon}  {text}");
     ui.horizontal(|ui| {
         let text_w = ui.fonts(|f| {
-            f.layout_no_wrap(label.clone(), FontId::proportional(12.0), pal.text_secondary)
+            f.layout_no_wrap(label.clone(), FontId::proportional(13.0), pal.text_secondary)
                 .size()
                 .x
         });
@@ -1336,7 +1337,7 @@ pub(super) fn render_system_notice_pill(ui: &mut egui::Ui, msg: &ChatMessage, pa
             .show(ui, |ui| {
                 ui.set_max_width(pill_w);
                 ui.add(
-                    egui::Label::new(RichText::new(label).size(12.0).color(pal.text_secondary))
+                    egui::Label::new(RichText::new(label).size(13.0).color(pal.text_secondary))
                         .wrap(),
                 );
             });
@@ -2251,7 +2252,7 @@ fn render_code_block(ui: &mut egui::Ui, lang: &str, body: &str, pal: &ThemePalet
         .inner_margin(Margin::symmetric(10.0, 7.0))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(title).size(11.5).color(pal.text_muted).monospace());
+                ui.label(RichText::new(title).size(12.0).color(pal.text_muted).monospace());
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ui.small_button("📋 Copy").on_hover_text("Sao chép code").clicked() {
                         ui.ctx().copy_text(body.to_string());
@@ -2280,7 +2281,7 @@ fn render_md_table(ui: &mut egui::Ui, headers: &[String], rows: &[Vec<String>], 
                         .spacing([10.0, 4.0])
                         .show(ui, |ui| {
                             for h in headers {
-                                ui.label(RichText::new(h).size(13.5).color(text_col).strong());
+                                ui.label(RichText::new(h).size(14.0).color(text_col).family(crate::gui::theme::font_family_semibold()));
                             }
                             ui.end_row();
                             for row in rows {
@@ -2373,7 +2374,7 @@ pub(super) fn render_message_body(
             RichText::new(format!("{} {}", lucide::BAN, crate::chat::VANISH_EXPIRED_TEXT))
                 .color(meta_col)
                 .italics()
-                .size(13.8),
+                .size(14.0),
         );
         return None;
     }
@@ -2384,7 +2385,7 @@ pub(super) fn render_message_body(
             RichText::new(format!("{} Tin nhắn đã được thu hồi", lucide::BAN))
                 .color(meta_col)
                 .italics()
-                .size(13.8),
+                .size(14.0),
         );
         return None;
     }
@@ -2399,9 +2400,9 @@ pub(super) fn render_message_body(
         ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new(format!("{} Mã hóa đầu cuối", lucide::LOCK))
-                    .size(11.0)
+                    .size(12.0)
                     .color(meta_col)
-                    .strong(),
+                    .family(crate::gui::theme::font_family_semibold()),
             );
         });
         ui.add_space(2.0);
@@ -2425,9 +2426,9 @@ pub(super) fn render_message_body(
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(format!("{} Đã thu hồi (giữ lại)", lucide::SHIELD_CHECK))
-                        .size(11.0)
+                        .size(12.0)
                         .color(badge_fg)
-                        .strong(),
+                        .family(crate::gui::theme::font_family_semibold()),
                 );
             });
         ui.add_space(4.0);
@@ -2512,7 +2513,7 @@ pub(super) fn render_message_body(
                                 ui.add_space(4.0);
                                 ui.label(
                                     RichText::new("Ảnh đã hết hạn trên Zalo")
-                                        .size(12.5)
+                                        .size(13.0)
                                         .color(text_col.linear_multiply(0.6)),
                                 );
                             });
@@ -2572,7 +2573,7 @@ pub(super) fn render_message_body(
                             pill_r.center(),
                             egui::Align2::CENTER_CENTER,
                             "Phóng to ảnh",
-                            FontId::proportional(11.5),
+                            FontId::proportional(12.0),
                             Color32::WHITE,
                         );
                     }
@@ -2626,14 +2627,14 @@ pub(super) fn render_message_body(
                         rect.center() + Vec2::new(0.0, 10.0),
                         egui::Align2::CENTER_CENTER,
                         "Ảnh không khả dụng hoặc đã hết hạn",
-                        FontId::proportional(12.0),
+                        FontId::proportional(13.0),
                         text_col.linear_multiply(0.75),
                     );
                     clipped.text(
                         rect.center() + Vec2::new(0.0, 29.0),
                         egui::Align2::CENTER_CENTER,
                         "↻ Nhấn để thử tải lại",
-                        FontId::proportional(11.5),
+                        FontId::proportional(12.0),
                         pal.link_text,
                     );
                     if resp
@@ -2651,7 +2652,7 @@ pub(super) fn render_message_body(
                         rect.center() + Vec2::new(0.0, 20.0),
                         egui::Align2::CENTER_CENTER,
                         "Đang thử tải lại ảnh...",
-                        FontId::proportional(12.5),
+                        FontId::proportional(13.0),
                         text_col.linear_multiply(0.7),
                     );
                     if resp
@@ -2669,7 +2670,7 @@ pub(super) fn render_message_body(
                         rect.center() + Vec2::new(0.0, 20.0),
                         egui::Align2::CENTER_CENTER,
                         photo_placeholder_status_label(),
-                        FontId::proportional(12.5),
+                        FontId::proportional(13.0),
                         text_col.linear_multiply(0.7),
                     );
                     if resp
@@ -2743,11 +2744,11 @@ pub(super) fn render_message_body(
                     RichText::new("📍 Vị trí đã chia sẻ")
                         .size(13.0)
                         .color(text_col)
-                        .strong(),
+                        .family(crate::gui::theme::font_family_semibold()),
                 );
                 let detail = card_text.strip_prefix("[Vị trí]").unwrap_or(card_text).trim();
                 if !detail.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(detail).size(12.2).color(meta_col)).wrap());
+                    ui.add(egui::Label::new(RichText::new(detail).size(13.0).color(meta_col)).wrap());
                 }
             });
         return None;
@@ -2766,14 +2767,14 @@ pub(super) fn render_message_body(
                     RichText::new(format!("{} Danh thiếp Zalo", lucide::USER))
                         .size(13.0)
                         .color(text_col)
-                        .strong(),
+                        .family(crate::gui::theme::font_family_semibold()),
                 );
                 let detail = card_text
                     .strip_prefix("[Danh thiếp]")
                     .unwrap_or(card_text)
                     .trim();
                 if !detail.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(detail).size(12.2).color(meta_col)).wrap());
+                    ui.add(egui::Label::new(RichText::new(detail).size(13.0).color(meta_col)).wrap());
                 }
             });
         return None;
@@ -2798,9 +2799,9 @@ pub(super) fn render_message_body(
             .inner_margin(Margin::symmetric(10.0, 7.0))
             .show(ui, |ui| {
                 ui.set_max_width(max_text_width);
-                ui.label(RichText::new(title_tag).size(13.0).color(text_col).strong());
+                ui.label(RichText::new(title_tag).size(13.0).color(text_col).family(crate::gui::theme::font_family_semibold()));
                 if !rest.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(rest).size(12.5).color(meta_col)).wrap());
+                    ui.add(egui::Label::new(RichText::new(rest).size(13.0).color(meta_col)).wrap());
                 }
             });
         return None;
@@ -2914,11 +2915,7 @@ pub(super) fn render_message_body(
     // 2. Link preview as one framed card, like Zalo PC: thumbnail, bold title, short
     //    description and the site name. The long raw URL is not repeated (it is already in
     //    the text, and the card opens it); right-click copies it.
-    let card_fill = if pal.is_dark {
-        Color32::from_white_alpha(10)
-    } else {
-        Color32::from_black_alpha(12)
-    };
+    let card_fill = pal.link_text.gamma_multiply(if pal.is_dark { 0.10 } else { 0.06 });
     let card_w = (max_text_width).clamp(160.0, 340.0);
     let card = egui::Frame::none()
         .fill(card_fill)
@@ -2967,7 +2964,7 @@ pub(super) fn render_message_body(
             ui.add(
                 egui::Label::new(
                     RichText::new(truncate_chars(&header_title, 90))
-                        .font(FontId::new(13.6, crate::gui::theme::font_family_semibold()))
+                        .font(FontId::new(14.0, crate::gui::theme::font_family_semibold()))
                         .color(text_col),
                 )
                 .wrap(),
@@ -2980,14 +2977,14 @@ pub(super) fn render_message_body(
             {
                 ui.add_space(2.0);
                 ui.add(
-                    egui::Label::new(RichText::new(truncate_chars(desc, 100)).size(12.2).color(meta_col))
+                    egui::Label::new(RichText::new(truncate_chars(desc, 100)).size(13.0).color(meta_col))
                         .wrap(),
                 );
             }
             ui.add_space(3.0);
             ui.label(
                 RichText::new(format!("{}  {domain}", lucide::LINK))
-                    .size(11.8)
+                    .size(12.0)
                     .color(link_col),
             );
         });
@@ -3240,7 +3237,7 @@ fn render_oa_rich_card(
         } else {
             meta_col
         };
-        ui.label(RichText::new(badge).size(11.0).color(badge_col).strong());
+        ui.label(RichText::new(badge).size(12.0).color(badge_col).family(crate::gui::theme::font_family_semibold()));
         ui.add_space(4.0);
         rendered_any_top = true;
     }
@@ -3345,7 +3342,7 @@ fn render_oa_rich_card(
             RichText::new(truncate_chars(title, 140))
                 .size(14.0)
                 .color(text_col)
-                .strong(),
+                .family(crate::gui::theme::font_family_semibold()),
         )
         .wrap()
         .sense(if primary_url.is_some() {
@@ -3372,7 +3369,7 @@ fn render_oa_rich_card(
         }
         let desc_widget = egui::Label::new(
             RichText::new(truncate_chars(desc, 900))
-                .size(12.6)
+                .size(13.0)
                 .color(meta_col),
         )
         .wrap()
@@ -3441,7 +3438,7 @@ fn render_oa_rich_card(
                             RichText::new(truncate_chars(item_title, 110))
                                 .size(13.0)
                                 .color(text_col)
-                                .strong(),
+                                .family(crate::gui::theme::font_family_semibold()),
                         )
                         .wrap()
                         .sense(if item_url.is_some() {
@@ -3465,7 +3462,7 @@ fn render_oa_rich_card(
                     let dlbl = ui.add(
                         egui::Label::new(
                             RichText::new(truncate_chars(item_desc, 120))
-                                .size(11.8)
+                                .size(12.0)
                                 .color(meta_col),
                         )
                         .wrap()
@@ -3618,7 +3615,7 @@ fn render_oa_rich_card(
         };
         let resp = ui
             .add(
-                egui::Label::new(RichText::new(dom_label).size(12.0).color(pal.link_text))
+                egui::Label::new(RichText::new(dom_label).size(13.0).color(pal.link_text))
                     .wrap()
                     .sense(Sense::click()),
             )
@@ -3665,7 +3662,7 @@ fn render_oa_action_button(
     } else {
         (pal.bg_elevated, pal.border, pal.text_muted)
     };
-    let mut widget = egui::Button::new(RichText::new(label.as_ref()).size(12.4).color(txt_col).strong())
+    let mut widget = egui::Button::new(RichText::new(label.as_ref()).size(13.0).color(txt_col).family(crate::gui::theme::font_family_semibold()))
         .fill(fill)
         .stroke(Stroke::new(1.0_f32, stroke_col))
         .rounding(Rounding::same(7.0));
@@ -3977,9 +3974,9 @@ fn render_image_file_card(
                 ui.add(
                     egui::Label::new(
                         RichText::new(truncate_chars(file_name, 42))
-                            .size(12.5)
+                            .size(13.0)
                             .color(text_col)
-                            .strong(),
+                            .family(crate::gui::theme::font_family_semibold()),
                     )
                     .truncate(),
                 )
@@ -3997,7 +3994,7 @@ fn render_image_file_card(
                 };
                 ui.label(
                     RichText::new(meta)
-                        .size(11.0)
+                        .size(12.0)
                         .color(text_col.linear_multiply(0.7)),
                 );
                 ui.add_space(6.0);
@@ -4012,9 +4009,9 @@ fn render_image_file_card(
                         .add(
                             egui::Button::new(
                                 RichText::new("Mở")
-                                    .size(12.0)
+                                    .size(13.0)
                                     .color(pal.primary_fg)
-                                    .strong(),
+                                    .family(crate::gui::theme::font_family_semibold()),
                             )
                             .fill(pal.primary)
                             .stroke(Stroke::NONE)
@@ -4036,7 +4033,7 @@ fn render_image_file_card(
                         .add(
                             egui::Button::new(
                                 RichText::new("Lưu về máy")
-                                    .size(12.0)
+                                    .size(13.0)
                                     .color(text_col),
                             )
                             .fill(secondary_btn_fill)
@@ -4175,7 +4172,7 @@ pub(super) fn render_video_thumb_block(
     ui.add_space(4.0);
     ui.label(
         RichText::new(truncate_chars(title_str, 60))
-            .size(12.5)
+            .size(13.0)
             .color(text_col),
     );
     if save_clicked {
@@ -4314,16 +4311,16 @@ fn render_video_fallback_card(
     let (icon, kind_label) = attachment_kind_label(AttachmentKind::Video);
     ui.label(
         RichText::new(format!("{icon}  {}", truncate_chars(title_str, 48)))
-            .size(13.8)
+            .size(14.0)
             .color(text_col)
-            .strong(),
+            .family(crate::gui::theme::font_family_semibold()),
     );
     ui.add_space(2.0);
     let sub_resp = ui
         .add(
             egui::Label::new(
                 RichText::new(format!("{kind_label} · Bấm để xem"))
-                    .size(12.5)
+                    .size(13.0)
                     .color(link_col),
             )
             .sense(Sense::click()),
@@ -4385,9 +4382,9 @@ fn render_voice_card(
         ui.vertical(|ui| {
             ui.label(
                 RichText::new(format!("{icon}  {kind_label}"))
-                    .size(12.8)
+                    .size(13.0)
                     .color(text_col)
-                    .strong(),
+                    .family(crate::gui::theme::font_family_semibold()),
             );
             // Vector waveform bars deterministically seeded by message id
             let wave_w = (max_text_width - 52.0).clamp(56.0, 148.0);
@@ -4412,7 +4409,7 @@ fn render_voice_card(
             }
             ui.label(
                 RichText::new(format_duration_mmss(duration))
-                    .size(11.5)
+                    .size(12.0)
                     .color(text_col.linear_multiply(0.75)),
             );
         });
@@ -4566,9 +4563,9 @@ fn render_doc_card(
             ui.add(
                 egui::Label::new(
                     RichText::new(display_name)
-                        .size(13.5)
+                        .size(14.0)
                         .color(text_col)
-                        .strong(),
+                        .family(crate::gui::theme::font_family_semibold()),
                 )
                 .wrap(),
             )
@@ -4593,7 +4590,7 @@ fn render_doc_card(
             }
             ui.label(
                 RichText::new(meta)
-                    .size(11.5)
+                    .size(12.0)
                     .color(text_col.linear_multiply(0.7)),
             );
         });
@@ -4616,9 +4613,9 @@ fn render_doc_card(
             .add(
                 egui::Button::new(
                     RichText::new("Mở")
-                        .size(12.0)
+                        .size(13.0)
                         .color(pal.primary_fg)
-                        .strong(),
+                        .family(crate::gui::theme::font_family_semibold()),
                 )
                 .fill(primary_btn_fill)
                 .stroke(Stroke::NONE)
@@ -4643,7 +4640,7 @@ fn render_doc_card(
                 .add(
                     egui::Button::new(
                         RichText::new(format!("{}  Mở thư mục", lucide::FOLDER_OPEN))
-                            .size(12.0)
+                            .size(13.0)
                             .color(text_col),
                     )
                     .fill(secondary_btn_fill)
@@ -4661,7 +4658,7 @@ fn render_doc_card(
             .add(
                 egui::Button::new(
                     RichText::new("Lưu về máy")
-                        .size(12.0)
+                        .size(13.0)
                         .color(text_col),
                 )
                 .fill(secondary_btn_fill)
@@ -4684,7 +4681,7 @@ fn render_doc_card(
         if preview.is_none() && !preview_loading && preview_error.is_none() && previewable_ext(file_name) {
             let prev_resp = ui
                 .add(
-                    egui::Button::new(RichText::new("Xem trước").size(12.0).color(text_col))
+                    egui::Button::new(RichText::new("Xem trước").size(13.0).color(text_col))
                         .fill(secondary_btn_fill)
                         .stroke(secondary_btn_stroke)
                         .rounding(Rounding::same(6.0))
@@ -4714,7 +4711,7 @@ fn render_doc_card(
             .show(ui, |ui| {
                 ui.label(
                     RichText::new(snippet)
-                        .size(11.5)
+                        .size(12.0)
                         .color(text_col.linear_multiply(0.75)),
                 );
             });
@@ -4723,7 +4720,7 @@ fn render_doc_card(
             let full_resp = ui
                 .add(
                     egui::Button::new(
-                        RichText::new("Xem đầy đủ").size(12.5).color(text_col),
+                        RichText::new("Xem đầy đủ").size(13.0).color(text_col),
                     )
                     .fill(secondary_btn_fill)
                     .stroke(secondary_btn_stroke)
@@ -4745,7 +4742,7 @@ fn render_doc_card(
             ui.spinner();
             ui.label(
                 RichText::new("Đang trích nội dung…")
-                    .size(12.0)
+                    .size(13.0)
                     .color(text_col.linear_multiply(0.7)),
             );
         });
@@ -4753,7 +4750,7 @@ fn render_doc_card(
         ui.add_space(2.0);
         ui.label(
             RichText::new(format!("Lỗi: {err}"))
-                .size(12.0)
+                .size(13.0)
                 .color(pal.danger_text),
         );
     }
@@ -5114,7 +5111,7 @@ fn render_photo_album_grid(
                                 rect.center() + Vec2::new(0.0, 14.0),
                                 egui::Align2::CENTER_CENTER,
                                 "Lỗi ảnh",
-                                FontId::proportional(10.5),
+                                FontId::proportional(11.0),
                                 text_col.linear_multiply(0.65),
                             );
                         }
@@ -5424,7 +5421,7 @@ pub(super) fn render_chat_bubble(
         let q_body_w = ui.fonts(|f| {
             f.layout(
                 truncate_chars(&qv.text, 80).into_owned(),
-                FontId::proportional(12.0),
+                FontId::proportional(13.0),
                 Color32::WHITE,
                 (max_text_width - 28.0 - thumb_extra).max(60.0),
             )
@@ -5437,7 +5434,7 @@ pub(super) fn render_chat_bubble(
             .filter(|sn| !sn.is_empty() && !sn.chars().all(|c| c.is_ascii_digit()))
             .unwrap_or("Tin nhắn trích dẫn");
         let q_who_w = ui.fonts(|f| {
-            f.layout_no_wrap(who.to_string(), FontId::proportional(11.5), Color32::WHITE)
+            f.layout_no_wrap(who.to_string(), FontId::proportional(12.0), Color32::WHITE)
                 .size()
                 .x
         });
@@ -5502,7 +5499,7 @@ pub(super) fn render_chat_bubble(
             let cap_w = ui.fonts(|f| {
                 f.layout(
                     cap_str.to_string(),
-                    FontId::proportional(14.2),
+                    FontId::proportional(14.0),
                     Color32::WHITE,
                     max_text_width,
                 )
@@ -5667,7 +5664,7 @@ pub(super) fn render_chat_bubble(
             ui.fonts(|f| {
                 f.layout_no_wrap(
                     truncate_chars(&msg.sender, 22).into_owned(),
-                    FontId::proportional(12.0),
+                    FontId::proportional(13.0),
                     Color32::WHITE,
                 )
                 .size()
@@ -5845,7 +5842,7 @@ pub(super) fn render_chat_bubble(
                                     status_str
                                 };
                                 ui.label(
-                                    RichText::new(status_str).size(11.0).color(status_col),
+                                    RichText::new(status_str).size(12.0).color(status_col),
                                 )
                                 .on_hover_text(if msg.edited {
                                     "Tin này đã được sửa (thu hồi + gửi lại). Mở menu chuột phải → Xem lịch sử sửa."
@@ -5859,7 +5856,7 @@ pub(super) fn render_chat_bubble(
                                         ui.add_space(1.0);
                                     }
                                     ui.label(
-                                        RichText::new(badge).size(10.5).color(pal.text_muted).italics(),
+                                        RichText::new(badge).size(11.0).color(pal.text_muted).italics(),
                                     );
                                 }
                             }
@@ -6007,8 +6004,8 @@ pub(super) fn render_chat_bubble(
                                         egui::Label::new(
                                             RichText::new(truncate_chars(display_sender, 22))
                                                 .color(sender_accent)
-                                                .size(12.0)
-                                                .strong(),
+                                                .size(13.0)
+                                                .family(crate::gui::theme::font_family_semibold()),
                                         )
                                         .sense(Sense::click()),
                                     )
@@ -6073,7 +6070,7 @@ pub(super) fn render_chat_bubble(
                                 ui.label(
                                     RichText::new(ts)
                                         .color(pal.bubble_in_meta)
-                                        .size(11.0),
+                                        .size(12.0),
                                 );
                             }
                             if !vanished {
@@ -6082,7 +6079,7 @@ pub(super) fn render_chat_bubble(
                                         ui.add_space(1.0);
                                     }
                                     ui.label(
-                                        RichText::new(badge).size(10.5).color(pal.bubble_in_meta).italics(),
+                                        RichText::new(badge).size(11.0).color(pal.bubble_in_meta).italics(),
                                     );
                                 }
                             }
@@ -6163,6 +6160,8 @@ pub(super) enum BubbleAction {
     /// WaveA1: nhắc về tin này (modal chọn giờ). Xử lý ở workspace.
     RemindMessage,
     DeleteForMe,
+    /// Start picking several messages, beginning with this one.
+    SelectMany,
     RecallForEveryone,
     CallAgain {
         is_video: bool,
@@ -6675,6 +6674,13 @@ pub(super) fn bubble_context_menu(
                         ui.ctx().copy_text(msg.text.clone());
                         close_menu = true;
                     }
+                    if !vanished
+                        && menu_item(ui, lucide::CHECK_CHECK, "Chọn nhiều tin nhắn", pal.text_primary)
+                            .clicked()
+                    {
+                        action = Some(BubbleAction::SelectMany);
+                        close_menu = true;
+                    }
                     // dịch"; đang pending → disable; còn lại chọn nguồn
                     // ("Tự động" = heuristic; Latin ngoài en nên chọn tay vì
                     // MyMemory autodetect không đáng tin).
@@ -6708,7 +6714,7 @@ pub(super) fn bubble_context_menu(
                                 Pos2::new(resp.rect.right() - 12.0, resp.rect.center().y),
                                 egui::Align2::CENTER_CENTER,
                                 lucide::CHEVRON_RIGHT,
-                                FontId::proportional(12.0),
+                                FontId::proportional(13.0),
                                 pal.text_muted,
                             );
                             if resp.clicked() {
@@ -6863,6 +6869,7 @@ pub(super) fn bubble_context_menu(
                     }
 
                     ui.separator();
+                    let after_separator = ui.min_rect().bottom();
 
                     // recall + gửi mới (hạn chế: bên kia thấy thu hồi + tin mới).
                     {
@@ -6887,7 +6894,10 @@ pub(super) fn bubble_context_menu(
                         }
                     }
 
-                    ui.separator();
+                    // Nothing editable: the separator above is enough.
+                    if ui.min_rect().bottom() > after_separator + 1.0 {
+                        ui.separator();
+                    }
                     if !vanished
                         && msg.is_outgoing
                         && msg.text.trim() != "[Tin nhắn đã thu hồi]"
@@ -6989,7 +6999,7 @@ pub(super) fn bubble_context_menu(
                             ui.spacing_mut().item_spacing = Vec2::new(0.0, 1.0);
                             ui.label(
                                 RichText::new("Dịch từ ngôn ngữ")
-                                    .size(11.5)
+                                    .size(12.0)
                                     .color(pal.text_muted),
                             );
                             for (code, label) in [
@@ -7351,7 +7361,7 @@ pub(super) fn render_quote_block_with_media(
                         .as_deref()
                         .filter(|sn| !sn.is_empty() && !sn.chars().all(|c| c.is_ascii_digit()))
                         .unwrap_or("Tin nhắn trích dẫn");
-                    ui.label(RichText::new(who).color(bar_col).size(11.5).strong());
+                    ui.label(RichText::new(who).color(bar_col).size(12.0).family(crate::gui::theme::font_family_semibold()));
                     ui.add(
                         egui::Label::new(
                             RichText::new(truncate_chars(
@@ -7365,7 +7375,7 @@ pub(super) fn render_quote_block_with_media(
                                 84,
                             ))
                                 .color(meta_col)
-                                .size(12.0),
+                                .size(13.0),
                         )
                         .wrap(),
                     );
@@ -7585,7 +7595,7 @@ pub(super) fn render_hover_reaction_bar(
                             r_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             lucide::QUOTE,
-                            FontId::proportional(13.5),
+                            FontId::proportional(14.0),
                             if r_resp.hovered() { pal.text_primary } else { pal.text_secondary },
                         );
                         if r_resp
@@ -7605,7 +7615,7 @@ pub(super) fn render_hover_reaction_bar(
                             f_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             lucide::FORWARD,
-                            FontId::proportional(13.5),
+                            FontId::proportional(14.0),
                             if f_resp.hovered() { pal.text_primary } else { pal.text_secondary },
                         );
                         if f_resp
@@ -7799,7 +7809,7 @@ fn render_reaction_corner(
                     tint,
                 );
             } else {
-                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "👍", FontId::proportional(12.0), pal.text_secondary);
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "👍", FontId::proportional(13.0), pal.text_secondary);
             }
             if hovered {
                 ui.ctx().data_mut(|d| d.insert_temp(picker_id, msg_key.to_string()));
@@ -7885,7 +7895,7 @@ fn reaction_pill_rect(ui: &egui::Ui, bubble_rect: Rect, msg: &ChatMessage) -> Op
     let shown = items.len().min(3) as f32;
     let count_w = ui
         .painter()
-        .layout_no_wrap(total.to_string(), FontId::new(11.0, crate::gui::theme::font_family_semibold()), Color32::WHITE)
+        .layout_no_wrap(total.to_string(), FontId::new(12.0, crate::gui::theme::font_family_semibold()), Color32::WHITE)
         .size()
         .x;
     let w = 8.0 + shown * 15.0 + 3.0 + count_w + 8.0;
@@ -7912,7 +7922,7 @@ pub(super) fn render_reaction_overlay(
     }
     let count_galley = ui.painter().layout_no_wrap(
         total.to_string(),
-        FontId::new(11.0, crate::gui::theme::font_family_semibold()),
+        FontId::new(12.0, crate::gui::theme::font_family_semibold()),
         pal.text_primary,
     );
     let Some(pill) = reaction_pill_rect(ui, bubble_rect, msg) else {
@@ -7938,7 +7948,7 @@ pub(super) fn render_reaction_overlay(
                 );
             }
             None => {
-                painter.text(c, egui::Align2::CENTER_CENTER, emoji, FontId::proportional(11.0), pal.text_primary);
+                painter.text(c, egui::Align2::CENTER_CENTER, emoji, FontId::proportional(12.0), pal.text_primary);
             }
         }
         x += 15.0;
@@ -7967,13 +7977,13 @@ pub(super) fn render_reaction_overlay(
                                 ui.label(RichText::new(emoji).size(13.0));
                             }
                         }
-                        ui.label(RichText::new(name).size(12.5));
+                        ui.label(RichText::new(name).size(13.0));
                     });
                 }
                 if rows.len() > MAX_ROWS {
                     ui.label(
                         RichText::new(format!("và {} người khác · bấm để xem tất cả", rows.len() - MAX_ROWS))
-                            .size(11.5)
+                            .size(12.0)
                             .weak(),
                     );
                 }
@@ -7992,7 +8002,7 @@ pub(super) fn render_reaction_overlay(
                                 ui.label(RichText::new(emoji).size(14.0));
                             }
                         }
-                        ui.label(RichText::new(count.to_string()).size(12.5).strong());
+                        ui.label(RichText::new(count.to_string()).size(13.0).family(crate::gui::theme::font_family_semibold()));
                     });
                 }
             });
@@ -8038,7 +8048,7 @@ pub(super) fn render_translation(ui: &mut egui::Ui, msg: &ChatMessage, pal: &The
     ui.separator();
     ui.label(
         RichText::new(format!("🌐 {tr}"))
-            .size(12.5)
+            .size(13.0)
             .color(pal.text_muted)
             .italics(),
     );
@@ -8081,9 +8091,9 @@ pub(super) fn render_reactions(
                     ui.add(
                         egui::Label::new(
                             RichText::new(lucide::STAR)
-                                .size(11.0)
+                                .size(12.0)
                                 .color(pal.reaction_star)
-                                .strong(),
+                                .family(crate::gui::theme::font_family_semibold()),
                         )
                         .selectable(false)
                         .wrap_mode(egui::TextWrapMode::Extend),
@@ -8135,15 +8145,15 @@ pub(super) fn render_reactions(
                                         egui::Image::new(tex).fit_to_exact_size(Vec2::splat(15.0)),
                                     );
                                 } else {
-                                    ui.label(RichText::new(emoji).size(12.5));
+                                    ui.label(RichText::new(emoji).size(13.0));
                                 }
                             }
                             ui.add_space(2.0);
                             ui.label(
                                 RichText::new(total.to_string())
-                                    .size(11.0)
+                                    .size(12.0)
                                     .color(pal.text_primary)
-                                    .strong(),
+                                    .family(crate::gui::theme::font_family_semibold()),
                             );
                         });
                     })
@@ -8178,7 +8188,7 @@ pub(super) fn render_reactions(
                                             ui.label(RichText::new(emoji).size(14.0));
                                         }
                                     }
-                                    ui.label(RichText::new(count.to_string()).size(12.5).strong());
+                                    ui.label(RichText::new(count.to_string()).size(13.0).family(crate::gui::theme::font_family_semibold()));
                                 });
                             }
                         });

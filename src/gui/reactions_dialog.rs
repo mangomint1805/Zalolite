@@ -130,7 +130,7 @@ impl ZaloGuiApp {
                     if ui
                         .add(
                             egui::Button::new(
-                                RichText::new(format!("Tất cả {total}")).size(12.5).strong(),
+                                RichText::new(format!("Tất cả {total}")).size(13.0).family(crate::gui::theme::font_family_semibold()),
                             )
                             .selected(tab.is_none()),
                         )
@@ -140,7 +140,7 @@ impl ZaloGuiApp {
                     }
                     for s in &summaries {
                         let Some(kind) = s.r_type else { continue };
-                        let label = RichText::new(s.count.to_string()).size(12.5).strong();
+                        let label = RichText::new(s.count.to_string()).size(13.0).family(crate::gui::theme::font_family_semibold());
                         let tex_key = emoji_to_tex_key(&s.emoji);
                         let button = match (!tex_key.is_empty())
                             .then(|| self.emoji_textures.get(tex_key))
@@ -151,7 +151,7 @@ impl ZaloGuiApp {
                                 label,
                             ),
                             None => egui::Button::new(
-                                RichText::new(format!("{} {}", s.emoji, s.count)).size(12.5),
+                                RichText::new(format!("{} {}", s.emoji, s.count)).size(13.0),
                             ),
                         };
                         if ui.add(button.selected(tab == Some(kind))).clicked() {
@@ -162,7 +162,7 @@ impl ZaloGuiApp {
                         let clear_btn = ui.add(
                             egui::Button::new(
                                 RichText::new("✕ Bỏ thả cảm xúc")
-                                    .size(12.0)
+                                    .size(13.0)
                                     .color(pal.danger_text),
                             ),
                         );
@@ -189,7 +189,7 @@ impl ZaloGuiApp {
                             ui.label(
                                 RichText::new("Chưa có dữ liệu cảm xúc.")
                                     .color(pal.text_muted)
-                                    .size(12.5),
+                                    .size(13.0),
                             );
                         }
                         for row in &rows {
@@ -222,7 +222,7 @@ impl ZaloGuiApp {
                                     );
                                 }
                                 ui.add_space(6.0);
-                                ui.label(RichText::new(&row.name).size(13.5).color(
+                                ui.label(RichText::new(&row.name).size(14.0).color(
                                     if row.unknown {
                                         pal.text_muted
                                     } else {
@@ -234,7 +234,7 @@ impl ZaloGuiApp {
                                         if *n > 1 {
                                             ui.label(
                                                 RichText::new(n.to_string())
-                                                    .size(12.0)
+                                                    .size(13.0)
                                                     .color(pal.text_secondary),
                                             );
                                         }

@@ -274,6 +274,8 @@ impl MessageStore {
         Self::ensure_edit_history_schema(&conn)?;
         // Per-thread mini script workspace: bảng thread_scripts + thread_data + logs.
         Self::ensure_script_schema(&conn)?;
+        // Member lists of our groups, for the "Chung nhóm" search.
+        Self::ensure_directory_schema(&conn)?;
         let user_ver = conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
         if user_ver < 1 {
             conn.execute_batch(
@@ -534,6 +536,89 @@ impl MessageStore {
             CREATE INDEX IF NOT EXISTS idx_group_watch_thread ON group_watch(thread_id);",
         )?;
         Ok(())
+    }
+
+    fn ensure_directory_schema(conn: &Connection) -> Result<()> {
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS group_directory (
+                group_id TEXT NOT NULL,
+                uid TEXT NOT NULL,
+                name TEXT NOT NULL DEFAULT '',
+                avatar TEXT NOT NULL DEFAULT '',
+                role TEXT NOT NULL DEFAULT '',
+                PRIMARY KEY (group_id, uid)
+            );
+            CREATE TABLE IF NOT EXISTS group_directory_sync (
+                group_id TEXT PRIMARY KEY,
+                synced_at INTEGER NOT NULL DEFAULT 0
+            );",
+        )?;
+        Ok(())
+    }
+
+    /// Replace the cached member list of one group.
+    pub fn save_group_directory(&mut self, group_id: &str, members: &[crate::chat::SidebarMember]) -> Result<()> {
+        let tx = self.conn.transaction()?;
+        tx.execute("DELETE FROM group_directory WHERE group_id = ?1", params![group_id])?;
+        {
+            let mut ins = tx.prepare(
+                "INSERT OR REPLACE INTO group_directory (group_id, uid, name, avatar, role) VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for m in members {
+                ins.execute(params![group_id, m.id, m.name, m.avatar.as_deref().unwrap_or(""), m.role])?;
+            }
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO group_directory_sync (group_id, synced_at) VALUES (?1, ?2)",
+            params![group_id, crate::login::unix_now() as i64],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Cached members of one group, owner and deputies first.
+    pub fn group_directory_of(&self, group_id: &str) -> Result<Vec<crate::chat::SidebarMember>> {
+        let mut v: Vec<_> = self
+            .load_group_directory()?
+            .into_iter()
+            .filter(|(g, _)| g == group_id)
+            .map(|(_, m)| m)
+            .collect();
+        v.sort_by_key(|m| match m.role.as_str() {
+            "creator" => 0,
+            "admin" => 1,
+            _ => 2,
+        });
+        Ok(v)
+    }
+
+    /// Every cached `(group_id, member)` row.
+    pub fn load_group_directory(&self) -> Result<Vec<(String, crate::chat::SidebarMember)>> {
+        let mut st = self
+            .conn
+            .prepare("SELECT group_id, uid, name, avatar, role FROM group_directory ORDER BY name, uid")?;
+        let rows = st.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                crate::chat::SidebarMember {
+                    id: r.get(1)?,
+                    name: r.get(2)?,
+                    avatar: Some(r.get::<_, String>(3)?).filter(|a| !a.is_empty()),
+                    role: r.get(4)?,
+                },
+            ))
+        })?;
+        Ok(rows.collect::<std::result::Result<Vec<_>, _>>()?)
+    }
+
+    /// The groups among `group_ids` whose member list was never cached or is older than `before`.
+    pub fn stale_directory_groups(&self, group_ids: &[String], before: i64) -> Result<Vec<String>> {
+        let mut st = self.conn.prepare("SELECT synced_at FROM group_directory_sync WHERE group_id = ?1")?;
+        Ok(group_ids
+            .iter()
+            .filter(|g| st.query_row(params![g], |r| r.get::<_, i64>(0)).map_or(true, |at| at < before))
+            .cloned()
+            .collect())
     }
 
     /// Tạo bảng tin đã lưu toàn cục (#saved). `msg_id` PK; `due_at` epoch giây, 0 = không hẹn.
@@ -2436,6 +2521,7 @@ impl MessageStore {
                         existing.link_title = None;
                         existing.link_desc = None;
                     }
+                    crate::chat::upgrade_contact_card(existing, &cm);
                     let stale_sync_v2_cache = !cm.text.is_empty()
                         && (existing.text.trim().is_empty()
                             || (crate::history_sync::is_raw_call_duration_text(&existing.text)

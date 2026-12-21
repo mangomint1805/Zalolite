@@ -2935,6 +2935,17 @@ fn decode_sync_v2_proto_message(
                     let act = att.action.as_deref().unwrap_or("");
                     if act == "recommened.user" || act == "recommended.user" {
                         msg_type_str = "chat.contact";
+                        let uid = att
+                            .params
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+                            .unwrap_or("");
+                        raw_meta.insert(
+                            "link_url".into(),
+                            serde_json::json!(format!("{}{uid}", crate::chat::CONTACT_CARD_SCHEME)),
+                        );
+                        raw_meta.insert("link_src".into(), serde_json::json!(crate::chat::CONTACT_CARD_SRC));
                         let name = att
                             .title
                             .as_deref()

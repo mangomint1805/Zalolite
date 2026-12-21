@@ -951,13 +951,13 @@ impl ZaloGuiApp {
                         let active = self.sticker_tab == tab;
                         let btn = egui::Button::new(
                             RichText::new(title)
-                                .size(12.2)
+                                .size(13.0)
                                 .color(if active {
                                     pal.primary_fg
                                 } else {
                                     pal.text_primary
                                 })
-                                .strong(),
+                                .family(crate::gui::theme::font_family_semibold()),
                         )
                         .fill(if active { pal.primary } else { pal.bg_input })
                         .stroke(Stroke::new(
@@ -997,13 +997,13 @@ impl ZaloGuiApp {
                                 let active = self.sticker_tab == tab;
                                 let btn = egui::Button::new(
                                     RichText::new(&pname)
-                                        .size(11.8)
+                                        .size(12.0)
                                         .color(if active {
                                             pal.primary_fg
                                         } else {
                                             pal.text_secondary
                                         })
-                                        .strong(),
+                                        .family(crate::gui::theme::font_family_semibold()),
                                 )
                                 .fill(if active {
                                     pal.primary
@@ -1045,7 +1045,7 @@ impl ZaloGuiApp {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(
                                 RichText::new("Lọc bộ nhãn:")
-                                    .size(12.0)
+                                    .size(13.0)
                                     .color(pal.text_secondary),
                             );
                             ui.add(
@@ -1085,7 +1085,7 @@ impl ZaloGuiApp {
                                 ui.add_space(28.0);
                                 ui.label(
                                     RichText::new("Không tải được danh mục Kho Nhãn Dán Zalo.")
-                                        .size(12.5)
+                                        .size(13.0)
                                         .color(pal.text_muted),
                                 );
                                 ui.add_space(8.0);
@@ -1188,7 +1188,7 @@ impl ZaloGuiApp {
                                             ),
                                             egui::Align2::LEFT_CENTER,
                                             truncate_chars(&pack.name, 18),
-                                            FontId::proportional(12.5),
+                                            FontId::proportional(13.0),
                                             pal.text_primary,
                                         );
                                         ui.painter().text(
@@ -1198,7 +1198,7 @@ impl ZaloGuiApp {
                                             ),
                                             egui::Align2::LEFT_CENTER,
                                             format!("{} nhãn · Bấm để mở", pack.total_image),
-                                            FontId::proportional(11.0),
+                                            FontId::proportional(12.0),
                                             pal.primary,
                                         );
 
@@ -1320,7 +1320,7 @@ impl ZaloGuiApp {
                                     RichText::new(
                                         "Chọn một từ khóa gợi ý bên trên hoặc nhập từ khóa để tìm nhãn dán Zalo.",
                                     )
-                                    .size(12.5)
+                                    .size(13.0)
                                     .color(pal.text_muted),
                                 );
                             });
@@ -1365,7 +1365,7 @@ impl ZaloGuiApp {
                                 ui.add_space(28.0);
                                 ui.label(
                                     RichText::new("Không tải được bộ nhãn dán này.")
-                                        .size(12.5)
+                                        .size(13.0)
                                         .color(pal.text_muted),
                                 );
                                 ui.add_space(8.0);
@@ -1448,7 +1448,7 @@ impl ZaloGuiApp {
                                 cell_rect.center(),
                                 egui::Align2::CENTER_CENTER,
                                 truncate_chars(&item.label, 10),
-                                FontId::proportional(10.5),
+                                FontId::proportional(11.0),
                                 pal.text_secondary,
                             );
                         }

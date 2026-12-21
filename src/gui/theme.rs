@@ -206,7 +206,9 @@ impl ThemePalette {
         visuals.window_fill = self.bg_elevated;
         visuals.extreme_bg_color = self.bg_input;
         visuals.faint_bg_color = self.bg_hover;
-        visuals.override_text_color = Some(self.text_primary);
+        // No `override_text_color`: it would paint hint texts like typed text. The widget
+        // strokes below already carry the primary text colour.
+        visuals.override_text_color = None;
         visuals.widgets.noninteractive.weak_bg_fill = self.bg_app;
         visuals.selection.bg_fill = self.bg_selected;
         visuals.selection.stroke = Stroke::new(1.5_f32, self.primary);
@@ -259,9 +261,9 @@ impl ThemePalette {
         } else {
             0.0
         };
-        style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(13.5));
+        style.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
         style.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
-        style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(11.5));
+        style.text_styles.insert(egui::TextStyle::Small, egui::FontId::proportional(13.0));
         style.visuals = visuals;
 
         // Bind active egui::Theme, style slot, and current style so OS theme/persistence
@@ -1692,10 +1694,12 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
         egui::FontData::from_static(LUCIDE_BYTES),
     );
 
-    // 2. Bundled Vietnamese sans-serif (Regular + SemiBold) so diacritics & bold headings
-    /// render identically on every OS. System fonts below are only an optional override.
-    const BUNDLED_SANS: &[u8] = include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf");
-    const BUNDLED_SANS_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf");
+    // 2. Bundled sans-serif (Regular + SemiBold) so diacritics & bold headings render
+    /// identically on every OS. System fonts below are only an optional override.
+    /// Inter (OFL), subset to Latin/Vietnamese/Greek/Cyrillic, with its line box set so that
+    /// centred labels are optically centred.
+    const BUNDLED_SANS: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+    const BUNDLED_SANS_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
     fonts.font_data.insert(
         "bundled_sans".to_owned(),
         egui::FontData::from_static(BUNDLED_SANS),
@@ -1715,6 +1719,12 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                 "C:\\Windows\\Fonts\\segoeui.ttf",
                 "/usr/share/fonts/truetype/segoeui.ttf",
             ];
+            if let Ok(font_data) = std::fs::read("C:\\Windows\\Fonts\\seguisb.ttf") {
+                fonts.font_data.insert(
+                    "selected_font_semibold".to_owned(),
+                    egui::FontData::from_owned(font_data),
+                );
+            }
             for path in candidates {
                 if let Ok(font_data) = std::fs::read(path) {
                     fonts.font_data.insert(
@@ -1760,6 +1770,21 @@ pub(super) fn build_fonts(ctx: &egui::Context, font_choice: &str, with_cjk: bool
                     break;
                 }
             }
+        }
+        "be_vietnam" => {
+            /// Bundled Be Vietnam Pro (OFL), the default before 1.0.38.
+            const BE_VIETNAM: &[u8] = include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf");
+            const BE_VIETNAM_SEMIBOLD: &[u8] =
+                include_bytes!("../assets/fonts/BeVietnamPro-SemiBold.ttf");
+            fonts.font_data.insert(
+                "selected_font".to_owned(),
+                egui::FontData::from_static(BE_VIETNAM),
+            );
+            fonts.font_data.insert(
+                "selected_font_semibold".to_owned(),
+                egui::FontData::from_static(BE_VIETNAM_SEMIBOLD),
+            );
+            selected_font_loaded = true;
         }
         "open_sans" => {
             /// Bundled Open Sans (OFL), the face Telegram Desktop uses; covers Vietnamese.
@@ -1982,7 +2007,7 @@ pub(super) fn context_menu_item(
         Pos2::new(text_x, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        FontId::proportional(12.5),
+        FontId::proportional(13.0),
         text_col,
     );
     resp.on_hover_cursor(CursorIcon::PointingHand)
@@ -2007,7 +2032,7 @@ pub(super) fn context_menu_color_dot_item(
         Pos2::new(rect.left() + 26.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        FontId::proportional(12.5),
+        FontId::proportional(13.0),
         pal.text_primary,
     );
     if checked {

@@ -1820,7 +1820,7 @@ pub fn merge_thread_into(
             let is_undo_msg = msg.text.trim() == "[Tin nhắn đã thu hồi]";
             if msg.ts > 0 && existing_msg.ts != msg.ts && (!is_undo_msg || existing_msg.ts == 0) {
                 existing_msg.ts = msg.ts;
-                existing_msg.time = msg.time;
+                existing_msg.time = msg.time.clone();
             }
             apply_recall_merge(existing_msg, &msg.text);
             // Anti-recall: Retain sticker, link_url, link_thumb so user can still view recalled photos & media!
@@ -1829,6 +1829,7 @@ pub fn merge_thread_into(
                 existing_msg.sticker_cate_id = msg.sticker_cate_id;
                 existing_msg.sticker_type = msg.sticker_type;
             }
+            upgrade_contact_card(existing_msg, &msg);
             if existing_msg.link_url.is_none() && msg.link_url.is_some() {
                 existing_msg.link_url = msg.link_url;
                 existing_msg.link_title = msg.link_title;
@@ -6536,6 +6537,9 @@ pub async fn forward_message_with_client_id(
             .await;
         }
     }
+    if let Some(uid) = msg.link_url.as_deref().and_then(|u| u.strip_prefix(CONTACT_CARD_SCHEME)) {
+        return crate::people_api::send_contact_card(s, target_id, target_is_group, uid, now).await;
+    }
     // Clean text if message was previously marked as recalled
     let clean_text = if let Some(stripped) = msg.text.strip_prefix("[Đã thu hồi] ") {
         stripped
@@ -10390,7 +10394,7 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
                         && !parsed.id.is_empty()
                         && !parsed.id.starts_with("out_")
                     {
-                        existing.id = parsed.id;
+                        existing.id = parsed.id.clone();
                     }
                     let is_undo_msg = parsed.text.trim() == "[Tin nhắn đã thu hồi]";
                     if parsed.ts > 0
@@ -10398,7 +10402,7 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
                         && (!is_undo_msg || existing.ts == 0)
                     {
                         existing.ts = parsed.ts;
-                        existing.time = parsed.time;
+                        existing.time = parsed.time.clone();
                     }
                     apply_recall_merge(existing, &parsed.text);
                     if existing.sticker_id.is_none() && parsed.sticker_id.is_some() {
@@ -10406,6 +10410,7 @@ pub fn merge_previews(threads: &mut Vec<Thread>, resp: &Value) {
                         existing.sticker_cate_id = parsed.sticker_cate_id;
                         existing.sticker_type = parsed.sticker_type;
                     }
+                    upgrade_contact_card(existing, &parsed);
                     if existing.link_url.is_none() && parsed.link_url.is_some() {
                         existing.link_url = parsed.link_url;
                         existing.link_title = parsed.link_title;
@@ -10558,7 +10563,7 @@ pub fn merge_group_history(thread: &mut Thread, resp: &Value) {
                 let is_undo_msg = m.text.trim() == "[Tin nhắn đã thu hồi]";
                 if m.ts > 0 && existing.ts != m.ts && (!is_undo_msg || existing.ts == 0) {
                     existing.ts = m.ts;
-                    existing.time = m.time;
+                    existing.time = m.time.clone();
                 }
                 apply_recall_merge(existing, &m.text);
                 if existing.sticker_id.is_none() && m.sticker_id.is_some() {
@@ -10566,6 +10571,7 @@ pub fn merge_group_history(thread: &mut Thread, resp: &Value) {
                     existing.sticker_cate_id = m.sticker_cate_id;
                     existing.sticker_type = m.sticker_type;
                 }
+                upgrade_contact_card(existing, &m);
                 if existing.link_url.is_none() && m.link_url.is_some() {
                     existing.link_url = m.link_url;
                     existing.link_title = m.link_title;
@@ -11087,7 +11093,7 @@ fn board_grid(thread_id: &str) -> String {
 
 /// Zalo answers HTTP 200 with `error_code` in the body; non-zero means the board call was refused
 /// (permissions, stale grid, unsupported thread) and nothing changed server-side.
-fn board_reject_nonzero(resp: Value) -> Result<Value> {
+pub(crate) fn board_reject_nonzero(resp: Value) -> Result<Value> {
     let code = resp.get("error_code").and_then(Value::as_i64).unwrap_or(0);
     if code != 0 {
         let msg = resp
@@ -11833,7 +11839,7 @@ pub fn extract_seen_receipts(data_node: &Value) -> Vec<SeenEvent> {
             let (Some(gid), Some(mid)) = (json_id(e.get("groupId")), json_id(e.get("msgId"))) else {
                 continue;
             };
-            let thread_id = if gid.starts_with('g') { gid } else { format!("g{gid}") };
+            let thread_id = gid.trim_start_matches('g').to_string();
             for u in e.get("seenUids").and_then(Value::as_array).into_iter().flatten() {
                 if let Some(uid) = json_id(Some(u)) {
                     out.push(SeenEvent {
@@ -13024,7 +13030,7 @@ pub async fn leave_group(s: &Session, grid: &str, silent: bool) -> Result<Value>
 }
 
 /// Strip conversation prefixes from a group ID (`g123`, `group_123`, `g_123` -> `123`).
-fn bare_group_id(grid: &str) -> Result<String> {
+pub(crate) fn bare_group_id(grid: &str) -> Result<String> {
     let clean = grid
         .trim()
         .trim_start_matches("g_")
@@ -13054,7 +13060,7 @@ async fn checked_group_response(s: &Session, resp: Value, fallback: &str) -> Res
 }
 
 /// POST `{group}/api/group/<path>` with AES `params`, as Zalo PC's group controls do.
-async fn post_group_action(s: &Session, path: &str, body: &Value, fallback: &str) -> Result<Value> {
+pub(crate) async fn post_group_action(s: &Session, path: &str, body: &Value, fallback: &str) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -13065,7 +13071,7 @@ async fn post_group_action(s: &Session, path: &str, body: &Value, fallback: &str
 }
 
 /// GET `{group}/api/group/<path>?<common>&params=...`.
-async fn get_group_action(s: &Session, path: &str, body: &Value, fallback: &str) -> Result<Value> {
+pub(crate) async fn get_group_action(s: &Session, path: &str, body: &Value, fallback: &str) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -13458,7 +13464,7 @@ pub async fn create_poll(
     board_reject_nonzero(resp)
 }
 
-fn friend_host(s: &Session) -> String {
+pub(crate) fn friend_host(s: &Session) -> String {
     if s.domains.friend.is_empty() {
         crate::endpoints::service("friend").unwrap_or("https://tt-friend-wpa.chat.zalo.me").to_string()
     } else {
@@ -13492,7 +13498,7 @@ pub async fn remove_friend(s: &Session, uid: &str) -> Result<Value> {
 
 /// `(thread_id, last_read_msg_id)` from `clearUnreads` / `clearUnreadInfo` entries
 /// (`{idTo, lastMsgId, isGroup}`): the account read that chat up to that message on some
-/// device. Group ids get the `g` prefix like Zalo PC's `GROUPID_PREFIX`. Nested JSON strings
+/// device. Ids are bare, like our thread ids (Zalo PC prefixes groups with `g`). Nested JSON strings
 /// (the HTTP answer wraps its data in one) are unpacked.
 pub fn parse_clear_unreads(v: &Value) -> Vec<(String, String)> {
     fn walk(v: &Value, out: &mut Vec<(String, String)>, depth: u8) {
@@ -13512,12 +13518,7 @@ pub fn parse_clear_unreads(v: &Value) -> Vec<(String, String)> {
                             let id = json_id(e.get("idTo"));
                             let last = json_id(e.get("lastMsgId"));
                             if let (Some(id), Some(last)) = (id, last) {
-                                let is_group = e
-                                    .get("isGroup")
-                                    .map(|g| g.as_bool().unwrap_or(false) || g.as_i64() == Some(1))
-                                    .unwrap_or(false);
-                                let tid = if is_group && !id.starts_with('g') { format!("g{id}") } else { id };
-                                out.push((tid, last));
+                                out.push((id.trim_start_matches('g').to_string(), last));
                             }
                         }
                     }
@@ -13556,14 +13557,7 @@ pub async fn get_last_seen(s: &Session, group_ids: &[String], user_ids: &[String
     if let Some(code) = resp.get("error_code").and_then(Value::as_i64).filter(|c| *c != 0) {
         anyhow::bail!("get-last-seen lỗi {code}");
     }
-    let mut out = parse_clear_unreads(&resp);
-    // Entries come back for the ids asked; mark group ones even if `isGroup` was omitted.
-    for (tid, _) in out.iter_mut() {
-        if !tid.starts_with('g') && group_ids.iter().any(|g| g == tid) {
-            *tid = format!("g{tid}");
-        }
-    }
-    Ok(out)
+    Ok(parse_clear_unreads(&resp))
 }
 
 // ─── Contact cards & group invite links ─────────────────────────────────────────────────────
@@ -13572,6 +13566,20 @@ pub async fn get_last_seen(s: &Session, group_ids: &[String], user_ids: &[String
 pub const CONTACT_CARD_SCHEME: &str = "zalolite://contact/";
 /// `link_src` marker of a shared contact card.
 pub const CONTACT_CARD_SRC: &str = "Danh thiếp Zalo";
+
+/// Rows saved before contact cards were understood hold a bare `https://zalo.me` link; when the
+/// server sends the same message again, take over the card with its uid.
+pub(crate) fn upgrade_contact_card(existing: &mut ChatMessage, incoming: &ChatMessage) {
+    let is_card = |m: &ChatMessage| {
+        m.link_url.as_deref().is_some_and(|u| u.len() > CONTACT_CARD_SCHEME.len() && u.starts_with(CONTACT_CARD_SCHEME))
+    };
+    if is_card(incoming) && !is_card(existing) {
+        existing.link_url = incoming.link_url.clone();
+        existing.link_title = incoming.link_title.clone().or_else(|| existing.link_title.take());
+        existing.link_thumb = incoming.link_thumb.clone().or_else(|| existing.link_thumb.take());
+        existing.link_src = incoming.link_src.clone();
+    }
+}
 
 /// Pull `(uid, name, avatar)` out of a `recommened.user` attachment, if `o` is one.
 pub fn parse_contact_card(o: &serde_json::Map<String, Value>) -> Option<(String, String, Option<String>)> {
