@@ -894,6 +894,14 @@ pub enum GuiEvent {
     },
     TypingEventsReceived(Vec<crate::chat::TypingEvent>),
     SeenEventsReceived(Vec<crate::chat::SeenEvent>),
+    GroupLinkInfo {
+        link: String,
+        result: Result<crate::chat::GroupLinkInfo, String>,
+    },
+    GroupLinkJoined {
+        link: String,
+        result: Result<String, String>,
+    },
     SendFailed {
         thread_id: String,
         text: String,
@@ -1977,6 +1985,16 @@ fn title_bar_controls_reserve_width(shows_lock_btn: bool) -> f32 {
     }
 }
 
+/// In-app "join group by link" dialog (`zalo.me/g/<code>`).
+#[derive(Clone, Default)]
+pub(super) struct GroupLinkDialog {
+    pub link: String,
+    pub info: Option<crate::chat::GroupLinkInfo>,
+    pub error: Option<String>,
+    pub joining: bool,
+    pub status: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct MentionProfileSheet {
     pub uid: String,
@@ -2128,6 +2146,7 @@ pub struct ZaloGuiApp {
     pending_attachments: Vec<attachments::PendingAttachment>,
     unread_counts: HashMap<String, usize>,
     read_sync_started: Option<std::time::Instant>,
+    group_link_dialog: Option<GroupLinkDialog>,
     read_sync_last: Option<std::time::Instant>,
     read_sync_was_focused: bool,
     reaction_unread_counts: HashMap<String, usize>,
@@ -2618,6 +2637,7 @@ impl ZaloGuiApp {
             pending_attachments: Vec::new(),
             unread_counts: HashMap::new(),
             read_sync_started: None,
+            group_link_dialog: None,
             read_sync_last: None,
             read_sync_was_focused: false,
             reaction_unread_counts: HashMap::new(),
@@ -5588,6 +5608,30 @@ impl ZaloGuiApp {
                             );
                         } else {
                             self.typing_map.remove(&ev.thread_id);
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::GroupLinkInfo { link, result } => {
+                    if let Some(d) = self.group_link_dialog.as_mut().filter(|d| d.link == link) {
+                        match result {
+                            Ok(info) => d.info = Some(info),
+                            Err(e) => d.error = Some(e),
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                GuiEvent::GroupLinkJoined { link, result } => {
+                    if let Some(d) = self.group_link_dialog.as_mut().filter(|d| d.link == link) {
+                        d.joining = false;
+                        match result {
+                            Ok(s) => {
+                                d.status = Some(s);
+                                if let Some(tx) = WORKER_TX.get() {
+                                    let _ = tx.send(WorkerCmd::RefreshThreads);
+                                }
+                            }
+                            Err(e) => d.error = Some(e),
                         }
                     }
                     ctx.request_repaint();

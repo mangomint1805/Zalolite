@@ -10257,7 +10257,161 @@ impl ZaloGuiApp {
         }
     }
 
+    /// Join-group-by-link dialog. Also catches `zalo.me/g/…` links that egui widgets
+    /// (hyperlinks in text) asked the OS to open this frame.
+    fn render_group_link_dialog(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        let os_link = ctx.output_mut(|o| {
+            if o.open_url.as_ref().is_some_and(|u| crate::chat::is_zalo_group_link(&u.url)) {
+                o.open_url.take().map(|u| u.url)
+            } else {
+                None
+            }
+        });
+        if let Some(link) = os_link.or_else(take_pending_group_link) {
+            self.group_link_dialog = Some(GroupLinkDialog { link: link.clone(), ..Default::default() });
+            if let Some(tx) = WORKER_TX.get() {
+                let _ = tx.send(WorkerCmd::FetchGroupLinkInfo(link));
+            }
+        }
+        let Some(d) = self.group_link_dialog.clone() else { return };
+        let screen = ctx.screen_rect();
+        let mut close = false;
+        egui::Area::new(Id::new("group_link_backdrop"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(screen.min)
+            .show(ctx, |ui| {
+                let (_, bg) = ui.allocate_exact_size(screen.size(), Sense::click());
+                ui.painter().rect_filled(screen, Rounding::ZERO, Color32::from_rgba_unmultiplied(0, 0, 0, 125));
+                if bg.clicked() {
+                    close = true;
+                }
+            });
+        let w = 320.0_f32.min(screen.width() - 32.0);
+        let mut join = false;
+        let mut open_chat: Option<String> = None;
+        egui::Area::new(Id::new("group_link_dialog"))
+            .order(egui::Order::Tooltip)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(pal.bg_elevated)
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .rounding(Rounding::same(14.0))
+                    .inner_margin(Margin::same(18.0))
+                    .show(ui, |ui| {
+                        ui.set_width(w - 36.0);
+                        ui.vertical_centered(|ui| {
+                            match (&d.info, &d.error) {
+                                (_, Some(err)) if d.info.is_none() => {
+                                    ui.label(RichText::new("Không mở được link nhóm").size(15.0).strong().color(pal.text_primary));
+                                    ui.add_space(6.0);
+                                    ui.add(egui::Label::new(RichText::new(err).size(12.5).color(pal.text_secondary)).wrap());
+                                }
+                                (None, _) => {
+                                    ui.add_space(10.0);
+                                    ui.spinner();
+                                    ui.add_space(6.0);
+                                    ui.label(RichText::new("Đang lấy thông tin nhóm…").size(13.0).color(pal.text_secondary));
+                                }
+                                (Some(info), _) => {
+                                    if let Some(av) = info.avatar.as_deref() {
+                                        let key = crate::gui::thumb_cache_key(av);
+                                        crate::gui::queue_sticker_fetch(
+                                            &self.sticker_textures,
+                                            &mut self.loading_stickers,
+                                            &self.failed_stickers,
+                                            key.clone(),
+                                            av.to_string(),
+                                        );
+                                        if let Some(tex) = self.sticker_textures.get(&key) {
+                                            ui.add(
+                                                egui::Image::new(tex)
+                                                    .fit_to_exact_size(Vec2::splat(72.0))
+                                                    .maintain_aspect_ratio(false)
+                                                    .rounding(Rounding::same(36.0)),
+                                            );
+                                        } else {
+                                            ui.add_space(72.0);
+                                        }
+                                        ui.add_space(8.0);
+                                    }
+                                    ui.add(egui::Label::new(
+                                        RichText::new(&info.name)
+                                            .font(FontId::new(16.0, crate::gui::theme::font_family_semibold()))
+                                            .color(pal.text_primary),
+                                    ).wrap());
+                                    if info.total_member > 0 {
+                                        ui.label(RichText::new(format!("{} thành viên", info.total_member)).size(12.5).color(pal.text_secondary));
+                                    }
+                                    if !info.desc.is_empty() {
+                                        ui.add_space(6.0);
+                                        ui.add(egui::Label::new(RichText::new(truncate_chars(&info.desc, 220)).size(12.5).color(pal.text_secondary)).wrap());
+                                    }
+                                    ui.add_space(12.0);
+                                    let gtid = format!("g{}", info.group_id);
+                                    let is_member = self.threads.iter().any(|t| t.id == gtid);
+                                    if let Some(st) = &d.status {
+                                        ui.label(RichText::new(format!("✅ {st}")).size(13.0).color(pal.text_primary));
+                                        ui.add_space(8.0);
+                                    }
+                                    if let Some(err) = &d.error {
+                                        ui.add(egui::Label::new(RichText::new(err).size(12.5).color(Color32::from_rgb(0xE5, 0x48, 0x4D))).wrap());
+                                        ui.add_space(8.0);
+                                    }
+                                    let btn_size = Vec2::new(w - 36.0, 34.0);
+                                    if is_member {
+                                        if ui.add(egui::Button::new(RichText::new("Mở nhóm").color(Color32::WHITE)).fill(pal.link_text).min_size(btn_size)).clicked() {
+                                            open_chat = Some(gtid);
+                                        }
+                                    } else if d.status.is_none() {
+                                        let label = if d.joining { "Đang tham gia…" } else { "Tham gia nhóm" };
+                                        if ui.add_enabled(!d.joining, egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(pal.link_text).min_size(btn_size)).clicked() {
+                                            join = true;
+                                        }
+                                    }
+                                }
+                            }
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                if ui.button("Sao chép link").clicked() {
+                                    ui.ctx().copy_text(d.link.clone());
+                                }
+                                if ui.button("Mở trình duyệt").clicked() {
+                                    let _ = crate::gui::messages::open_external_url_raw(&d.link);
+                                }
+                                if ui.button("Đóng").clicked() {
+                                    close = true;
+                                }
+                            });
+                        });
+                    });
+            });
+        if join {
+            if let Some(dd) = self.group_link_dialog.as_mut() {
+                dd.joining = true;
+                dd.error = None;
+            }
+            if let Some(tx) = WORKER_TX.get() {
+                let _ = tx.send(WorkerCmd::JoinGroupLink(d.link.clone()));
+            }
+        }
+        if let Some(tid) = open_chat {
+            self.group_link_dialog = None;
+            self.contacts_view_open = false;
+            self.feed_modal_open = false;
+            if let Some(idx) = self.threads.iter().position(|t| t.id == tid) {
+                self.selected_thread_index = idx;
+            }
+            ctx.request_repaint();
+            return;
+        }
+        if close || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.group_link_dialog = None;
+        }
+    }
+
     pub(super) fn render_mention_profile_sheet(&mut self, ctx: &egui::Context, pal: &ThemePalette) {
+        self.render_group_link_dialog(ctx, pal);
         let Some(sheet) = self.mention_profile_sheet.clone() else {
             self.sheet_profile_requested.clear();
             return;

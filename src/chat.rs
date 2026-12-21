@@ -8574,6 +8574,15 @@ fn extract_link_info(
             (None, None, None, None, None)
         }
         Value::Object(o) => {
+            if let Some((uid, name, avatar)) = parse_contact_card(o) {
+                return (
+                    Some(format!("{CONTACT_CARD_SCHEME}{uid}")),
+                    Some(name).filter(|n| !n.is_empty()),
+                    None,
+                    avatar,
+                    Some(CONTACT_CARD_SRC.to_string()),
+                );
+            }
             // href là chính, nhưng nhiều payload ảnh/video chỉ có normalUrl/hdUrl/oriUrl/url/videoUrl
             // hoặc mỗi thumb (#118) — fallback theo thứ tự để không mất URL.
             let href = [
@@ -13555,4 +13564,129 @@ pub async fn get_last_seen(s: &Session, group_ids: &[String], user_ids: &[String
         }
     }
     Ok(out)
+}
+
+// ─── Contact cards & group invite links ─────────────────────────────────────────────────────
+
+/// Internal link-card URL for a shared contact (`recommened.user`): `zalolite://contact/<uid>`.
+pub const CONTACT_CARD_SCHEME: &str = "zalolite://contact/";
+/// `link_src` marker of a shared contact card.
+pub const CONTACT_CARD_SRC: &str = "Danh thiếp Zalo";
+
+/// Pull `(uid, name, avatar)` out of a `recommened.user` attachment, if `o` is one.
+pub fn parse_contact_card(o: &serde_json::Map<String, Value>) -> Option<(String, String, Option<String>)> {
+    let action = o.get("action").and_then(Value::as_str).unwrap_or("").to_ascii_lowercase();
+    if action != "recommened.user" && action != "recommended.user" {
+        return None;
+    }
+    let params = o.get("params");
+    let uid = params
+        .and_then(|p| match p {
+            Value::String(s) => {
+                let t = s.trim();
+                if t.starts_with('{') {
+                    serde_json::from_str::<Value>(t).ok().and_then(|v| {
+                        ["contactUid", "uid", "userId", "id"].iter().find_map(|k| json_id(v.get(*k)))
+                    })
+                } else {
+                    Some(t.to_string())
+                }
+            }
+            Value::Number(n) => Some(n.to_string()),
+            Value::Object(_) => ["contactUid", "uid", "userId", "id"].iter().find_map(|k| json_id(p.get(*k))),
+            _ => None,
+        })
+        .filter(|u| !u.is_empty() && u.chars().all(|c| c.is_ascii_digit()))
+        .unwrap_or_default();
+    let name = o.get("title").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let avatar = o
+        .get("thumb")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| t.starts_with("http"))
+        .map(str::to_string);
+    Some((uid, name, avatar))
+}
+
+/// True for a Zalo group invite link (`https://zalo.me/g/<code>`).
+pub fn is_zalo_group_link(url: &str) -> bool {
+    let t = url.trim();
+    let rest = t
+        .strip_prefix("https://")
+        .or_else(|| t.strip_prefix("http://"))
+        .unwrap_or(t);
+    let rest = rest.strip_prefix("www.").unwrap_or(rest);
+    rest.strip_prefix("zalo.me/g/")
+        .map(|code| {
+            let code = code.split(['?', '#', '/']).next().unwrap_or("");
+            !code.is_empty() && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        })
+        .unwrap_or(false)
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct GroupLinkInfo {
+    pub group_id: String,
+    pub name: String,
+    pub desc: String,
+    pub avatar: Option<String>,
+    pub total_member: i64,
+}
+
+/// Parse the `/api/group/link/ginfo` answer.
+pub fn parse_group_link_info(v: &Value) -> Option<GroupLinkInfo> {
+    let d = v.get("data").filter(|d| d.is_object()).unwrap_or(v);
+    let d = match d {
+        Value::String(s) => return serde_json::from_str::<Value>(s).ok().and_then(|x| parse_group_link_info(&x)),
+        _ => d,
+    };
+    let group_id = json_id(d.get("groupId"))?;
+    let s = |k: &str| d.get(k).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let avatar = [s("fullAvt"), s("avt")].into_iter().find(|a| a.starts_with("http"));
+    Some(GroupLinkInfo {
+        group_id,
+        name: s("name"),
+        desc: s("desc"),
+        avatar,
+        total_member: d.get("totalMember").and_then(Value::as_i64).unwrap_or(0),
+    })
+}
+
+/// Look up a group by its invite link (`GET group /api/group/link/ginfo`).
+pub async fn get_group_link_info(s: &Session, link: &str) -> Result<GroupLinkInfo> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({ "link": link.trim(), "avatar_size": 120, "member_avatar_size": 120, "mpage": 1 });
+    let params = s.encoded_params(&body)?;
+    let path = format!("/api/group/link/ginfo?{}&params={params}", s.common_params());
+    let resp = s.get_endpoint("group", &path).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    if let Some(code) = resp.get("error_code").and_then(Value::as_i64).filter(|c| *c != 0) {
+        let msg = resp.get("error_message").and_then(Value::as_str).unwrap_or("");
+        anyhow::bail!("Không mở được link nhóm (lỗi {code}) {msg}");
+    }
+    parse_group_link_info(&resp).ok_or_else(|| anyhow::anyhow!("Link nhóm không hợp lệ hoặc đã hết hạn"))
+}
+
+/// Join a group via its invite link (`POST group /api/group/link/join`).
+/// Returns a Vietnamese status line: joined, already in, or waiting for approval.
+pub async fn join_group_link(s: &Session, link: &str) -> Result<String> {
+    if s.login.is_none() {
+        anyhow::bail!("chưa đăng nhập");
+    }
+    let body = json!({ "link": link.trim(), "clientLang": "vi" });
+    let params = s.encoded_params(&body)?;
+    let url = format!("{}/api/group/link/join?{}", s.domains.group, s.common_params());
+    let resp = s.post_form(&url, format!("params={params}")).await?;
+    let resp = s.maybe_decrypt(resp, s.session_key_bytes()).await;
+    match resp.get("error_code").and_then(Value::as_i64).unwrap_or(0) {
+        0 => Ok("Đã vào nhóm".into()),
+        178 => Ok("Anh đã ở trong nhóm này rồi".into()),
+        240 => Ok("Đã gửi yêu cầu, chờ trưởng nhóm duyệt".into()),
+        code => {
+            let msg = resp.get("error_message").and_then(Value::as_str).unwrap_or("");
+            anyhow::bail!("Không vào được nhóm (lỗi {code}) {msg}")
+        }
+    }
 }

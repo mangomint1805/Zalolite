@@ -362,6 +362,31 @@ pub(super) fn render_call_card_widget(
 
 /// Open a URL in the user's default system browser. Trả `Err` thân thiện để
 /// caller toast cho user thay vì fail im lặng (#107).
+static PENDING_GROUP_LINK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Ask the app to show the join dialog for a `zalo.me/g/…` link on the next frame.
+pub(super) fn request_group_link_dialog(link: &str) {
+    if let Ok(mut g) = PENDING_GROUP_LINK.lock() {
+        *g = Some(link.trim().to_string());
+    }
+}
+
+pub(super) fn take_pending_group_link() -> Option<String> {
+    PENDING_GROUP_LINK.lock().ok().and_then(|mut g| g.take())
+}
+
+/// Open in the OS browser even for links we normally handle in-app.
+pub(super) fn open_external_url_raw(url: &str) -> Result<(), String> {
+    BYPASS_INTERNAL_LINKS.with(|b| b.set(true));
+    let r = open_external_url_with_monitor(url, true);
+    BYPASS_INTERNAL_LINKS.with(|b| b.set(false));
+    r
+}
+
+thread_local! {
+    static BYPASS_INTERNAL_LINKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 pub(super) fn open_external_url(url: &str) -> Result<(), String> {
     open_external_url_with_monitor(url, true)
 }
@@ -375,6 +400,11 @@ pub(super) fn open_external_url_with_monitor(
     let trimmed = url.trim();
     if trimmed.is_empty() {
         return Err("Liên kết trống".into());
+    }
+    if crate::chat::is_zalo_group_link(trimmed) && !BYPASS_INTERNAL_LINKS.with(|b| b.get()) {
+        // Open our own join dialog instead of the browser (zalo.me/g only says "open the app").
+        request_group_link_dialog(trimmed);
+        return Ok(());
     }
 
     let is_local_file = trimmed.starts_with("file://")
@@ -906,6 +936,148 @@ pub(super) fn extract_clean_domain(url: &str) -> String {
                 .trim()
         })
         .to_string()
+}
+
+/// `(uid, name, avatar)` when `msg` is a shared contact card. Rows saved before contact
+/// cards were recognised keep `https://zalo.me` + a `qrCodeUrl` JSON description and no uid.
+pub(super) fn contact_card_view(msg: &ChatMessage) -> Option<(String, String, Option<String>)> {
+    let url = msg.link_url.as_deref().unwrap_or("").trim();
+    let uid = if let Some(uid) = url.strip_prefix(crate::chat::CONTACT_CARD_SCHEME) {
+        uid.to_string()
+    } else if msg.link_src.as_deref() == Some(crate::chat::CONTACT_CARD_SRC)
+        || (url.trim_end_matches('/') == "https://zalo.me"
+            && msg.link_desc.as_deref().is_some_and(|d| d.contains("qrCodeUrl")))
+    {
+        String::new()
+    } else {
+        return None;
+    };
+    let name = msg
+        .link_title
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .unwrap_or("Danh thiếp")
+        .to_string();
+    let avatar = msg.link_thumb.clone().filter(|t| t.starts_with("http"));
+    Some((uid, name, avatar))
+}
+
+/// Zalo-style business card: round avatar, name, "Danh thiếp Zalo", and a "Xem thông tin"
+/// button. Clicking anywhere opens the person's profile sheet (with Nhắn tin / Gọi).
+#[allow(clippy::too_many_arguments)]
+fn render_contact_card(
+    ui: &mut egui::Ui,
+    msg: &ChatMessage,
+    uid: &str,
+    name: &str,
+    avatar: Option<&str>,
+    pal: &ThemePalette,
+    text_col: Color32,
+    meta_col: Color32,
+    max_text_width: f32,
+    sticker_textures: &HashMap<String, TextureHandle>,
+    loading_stickers: &mut HashSet<String>,
+    failed_stickers: &HashMap<String, (u8, std::time::Instant)>,
+) -> Option<BubbleAction> {
+    let card_fill = if pal.is_dark {
+        Color32::from_white_alpha(10)
+    } else {
+        Color32::from_black_alpha(12)
+    };
+    let card_w = max_text_width.clamp(200.0, 280.0);
+    let mut button_clicked = false;
+    let card = egui::Frame::none()
+        .fill(card_fill)
+        .rounding(Rounding::same(10.0))
+        .inner_margin(Margin::same(10.0))
+        .show(ui, |ui| {
+            ui.set_width(card_w - 20.0);
+            ui.horizontal(|ui| {
+                let size = Vec2::splat(44.0);
+                let mut drawn = false;
+                if let Some(url) = avatar {
+                    let key = crate::gui::thumb_cache_key(url);
+                    crate::gui::queue_sticker_fetch(
+                        sticker_textures,
+                        loading_stickers,
+                        failed_stickers,
+                        key.clone(),
+                        url.to_string(),
+                    );
+                    if let Some(tex) = sticker_textures.get(&key) {
+                        crate::gui::mark_texture_used(&key);
+                        let [tw, th] = tex.size();
+                        ui.add(
+                            egui::Image::new(tex)
+                                .uv(cover_uv_for(tw as f32, th as f32, 1.0))
+                                .fit_to_exact_size(size)
+                                .maintain_aspect_ratio(false)
+                                .rounding(Rounding::same(22.0)),
+                        );
+                        drawn = true;
+                    }
+                }
+                if !drawn {
+                    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+                    ui.painter().circle_filled(rect.center(), 22.0, pal.link_text.linear_multiply(0.25));
+                    let initial: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+                    ui.painter().text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        initial,
+                        FontId::new(18.0, crate::gui::theme::font_family_semibold()),
+                        text_col,
+                    );
+                }
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.add_space(3.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(truncate_chars(name, 40))
+                                .font(FontId::new(14.0, crate::gui::theme::font_family_semibold()))
+                                .color(text_col),
+                        )
+                        .truncate(),
+                    );
+                    ui.label(RichText::new("Danh thiếp Zalo").size(12.0).color(meta_col));
+                });
+            });
+            ui.add_space(8.0);
+            let btn = egui::Button::new(RichText::new("Xem thông tin").size(12.5).color(pal.link_text))
+                .fill(pal.link_text.linear_multiply(0.12))
+                .stroke(Stroke::NONE)
+                .rounding(Rounding::same(6.0))
+                .min_size(Vec2::new(card_w - 20.0, 28.0));
+            if ui.add(btn).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                button_clicked = true;
+            }
+        });
+    let resp = ui
+        .interact(card.response.rect, Id::new(("contact_card", &msg.id)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_stroke(
+            card.response.rect,
+            Rounding::same(10.0),
+            Stroke::new(1.0_f32, pal.link_text.linear_multiply(0.6)),
+        );
+    }
+    if !uid.is_empty() {
+        resp.context_menu(|ui| {
+            style_context_menu(ui, pal, 164.0);
+            if context_menu_item(ui, Some(lucide::COPY), "Sao chép ID", pal, false).clicked() {
+                ui.ctx().copy_text(uid.to_string());
+                ui.close_menu();
+            }
+        });
+    }
+    (button_clicked || resp.clicked()).then(|| BubbleAction::OpenContactCard {
+        uid: uid.to_string(),
+        name: name.to_string(),
+        avatar: avatar.map(str::to_string),
+    })
 }
 
 pub(super) fn extract_message_link_view(msg: &ChatMessage) -> Option<(String, String, String)> {
@@ -2648,6 +2820,13 @@ pub(super) fn render_message_body(
             failed_stickers,
         );
         return None;
+    }
+
+    if let Some((uid, name, avatar)) = contact_card_view(msg) {
+        return render_contact_card(
+            ui, msg, &uid, &name, avatar.as_deref(), pal, text_col, meta_col, max_text_width,
+            sticker_textures, loading_stickers, failed_stickers,
+        );
     }
 
     let Some((caption, url, domain)) = extract_message_link_view(msg) else {
@@ -6026,6 +6205,12 @@ pub(super) enum BubbleAction {
     },
     OpenMentionProfile {
         name: String,
+    },
+    /// A shared contact card (`recommened.user`) was clicked; `uid` may be empty on old rows.
+    OpenContactCard {
+        uid: String,
+        name: String,
+        avatar: Option<String>,
     },
     /// An action picked on one photo of an album row; `idx` is that photo's message index.
     AlbumMember {

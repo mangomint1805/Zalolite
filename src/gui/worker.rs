@@ -764,6 +764,8 @@ pub enum WorkerCmd {
     SendSeenBatch(Vec<(String, bool, String)>),
     /// Ask Zalo how far each chat was read on any device (thread ids, `g` prefix for groups).
     FetchLastSeen(Vec<String>),
+    FetchGroupLinkInfo(String),
+    JoinGroupLink(String),
     SwitchAccount {
         target_uin: String,
     },
@@ -6505,6 +6507,28 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let _ = crate::chat::send_typing_indicator(&s, &thread_id, is_group).await;
+                            });
+                        }
+                        WorkerCmd::FetchGroupLinkInfo(link) => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let result = crate::chat::get_group_link_info(&s, &link).await.map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::GroupLinkInfo { link, result });
+                                ctx_clone.request_repaint();
+                            });
+                        }
+                        WorkerCmd::JoinGroupLink(link) => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let s = session_clone.lock().await.clone();
+                                let result = crate::chat::join_group_link(&s, &link).await.map_err(|e| e.to_string());
+                                let _ = gui_tx_clone.send(GuiEvent::GroupLinkJoined { link, result });
+                                ctx_clone.request_repaint();
                             });
                         }
                         WorkerCmd::FetchLastSeen(tids) => {

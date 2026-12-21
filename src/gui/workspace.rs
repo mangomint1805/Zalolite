@@ -8365,6 +8365,31 @@ impl ZaloGuiApp {
                                     );
                                     ctx.request_repaint();
                                 }
+                                BubbleAction::OpenContactCard { uid, name, avatar } => {
+                                    // Old rows have no uid: fall back to a 1-1 chat with that name.
+                                    let uid = if uid.is_empty() {
+                                        self.threads
+                                            .iter()
+                                            .find(|t| !t.is_group && t.name.trim() == name.trim())
+                                            .map(|t| t.id.clone())
+                                            .unwrap_or_default()
+                                    } else {
+                                        uid
+                                    };
+                                    if uid.is_empty() {
+                                        self.show_toast("Danh thiếp cũ không có ID, nhờ người gửi gửi lại nha".to_string());
+                                    } else {
+                                        self.mention_profile_sheet = Some(crate::gui::MentionProfileSheet {
+                                            uid,
+                                            name,
+                                            avatar,
+                                            role_label: String::new(),
+                                            role_kind: String::new(),
+                                            thread_id: thread_id.clone(),
+                                            is_group_context: false,
+                                        });
+                                    }
+                                }
                                 BubbleAction::OpenMentionProfile { name } => {
                                     let sheet = self.resolve_mention_profile(
                                         &thread_id,
