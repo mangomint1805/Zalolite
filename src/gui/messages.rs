@@ -4414,7 +4414,42 @@ fn render_voice_card(
             );
         });
     });
+    if kind == AttachmentKind::Voice {
+        action = render_voice_text(ui, msg, text_col, pal, max_text_width).or(action);
+    }
     action
+}
+
+/// Transcript of a voice message, or the link that asks Zalo for one.
+fn render_voice_text(ui: &mut egui::Ui, msg: &ChatMessage, text_col: Color32, pal: &ThemePalette, max_w: f32) -> Option<BubbleAction> {
+    use super::work_dialogs::{voice_state, VoiceState};
+    let url = msg.link_url.as_deref().filter(|u| u.starts_with("http"))?;
+    let ask = |ui: &mut egui::Ui, label: &str| {
+        ui.add(egui::Label::new(RichText::new(label).size(12.0).color(pal.link_text)).sense(Sense::click()))
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .clicked()
+    };
+    ui.add_space(2.0);
+    let asked = match voice_state(&msg.id) {
+        None => ask(ui, "Chuyển thành chữ"),
+        Some(VoiceState::Working) => {
+            ui.horizontal(|ui| {
+                ui.add(egui::Spinner::new().size(12.0));
+                ui.label(RichText::new("Đang nghe…").size(12.0).color(text_col.linear_multiply(0.75)));
+            });
+            false
+        }
+        Some(VoiceState::Text(t)) => {
+            ui.set_max_width(max_w);
+            ui.add(egui::Label::new(RichText::new(t).size(14.0).color(text_col)).wrap());
+            false
+        }
+        Some(VoiceState::Failed(e)) => {
+            ui.add(egui::Label::new(RichText::new(e).size(12.0).color(pal.danger_text)).wrap());
+            ask(ui, "Thử lại")
+        }
+    };
+    asked.then(|| BubbleAction::VoiceToText { url: url.to_string(), msg_id: msg.id.clone() })
 }
 
 /// Downloaded attachments by source URL, so a file card can offer "Mở thư mục" like Zalo PC.
@@ -4452,7 +4487,33 @@ pub(super) fn local_file_for(url: &str) -> Option<String> {
         .unwrap_or_else(|e| e.into_inner())
         .get(url)
         .cloned()?;
-    std::path::Path::new(&path).is_file().then_some(path)
+    // A received folder is remembered as a folder.
+    std::path::Path::new(&path).exists().then_some(path)
+}
+
+/// Icon, label and colour of an important/urgent mark.
+pub(super) fn urgency_look(urgency: u8, pal: &ThemePalette) -> (&'static str, &'static str, Color32) {
+    if urgency == crate::chat::URGENCY_URGENT {
+        (lucide::SIREN, "Khẩn cấp", pal.danger_text)
+    } else {
+        let amber = if pal.is_dark { Color32::from_rgb(251, 191, 36) } else { Color32::from_rgb(180, 83, 9) };
+        (lucide::ALERT_CIRCLE, "Quan trọng", amber)
+    }
+}
+
+/// Mark at the top of an important or urgent bubble.
+fn render_urgency_badge(ui: &mut egui::Ui, urgency: u8, pal: &ThemePalette) {
+    if urgency == 0 {
+        return;
+    }
+    let (icon, label, col) = urgency_look(urgency, pal);
+    ui.label(
+        RichText::new(format!("{icon}  {label}"))
+            .size(12.0)
+            .color(col)
+            .family(crate::gui::theme::font_family_semibold()),
+    );
+    ui.add_space(1.0);
 }
 
 /// File/doc bubble: per-type icon + name + meta line + "Mở"/"Lưu về máy" buttons.
@@ -4505,6 +4566,9 @@ fn render_doc_card(
     preview_loading: bool,
     preview_error: Option<&str>,
 ) -> Option<BubbleAction> {
+    if msg.is_folder {
+        return render_folder_card(ui, msg, file_name, text_col, pal);
+    }
     let (icon, kind_label) = attachment_kind_label(kind);
     let mut action = None;
 
@@ -4754,6 +4818,58 @@ fn render_doc_card(
                 .color(pal.danger_text),
         );
     }
+    ui.add_space(4.0);
+    action
+}
+
+/// A whole folder (`fType` 2): shown and opened as a folder although it travels as a zip.
+fn render_folder_card(ui: &mut egui::Ui, msg: &ChatMessage, file_name: &str, text_col: Color32, pal: &ThemePalette) -> Option<BubbleAction> {
+    let name = crate::folder_send::display_name(file_name);
+    let url = msg.link_url.as_deref().filter(|u| !u.is_empty());
+    let local = url.and_then(local_file_for);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 10.0;
+        let (r, _) = ui.allocate_exact_size(Vec2::new(40.0, 46.0), Sense::hover());
+        let amber = Color32::from_rgb(214, 160, 30);
+        let body = Rect::from_min_max(Pos2::new(r.left(), r.top() + 10.0), Pos2::new(r.right(), r.bottom() - 4.0));
+        let tab = Rect::from_min_size(Pos2::new(r.left(), r.top() + 5.0), Vec2::new(17.0, 10.0));
+        ui.painter().rect_filled(tab, Rounding::same(3.0), amber.linear_multiply(0.8));
+        ui.painter().rect_filled(body, Rounding::same(4.0), amber);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.add(
+                egui::Label::new(
+                    RichText::new(truncate_chars(name, 50))
+                        .size(14.0)
+                        .color(text_col)
+                        .family(crate::gui::theme::font_family_semibold()),
+                )
+                .wrap(),
+            )
+            .on_hover_text(name);
+            let mut meta = "Thư mục".to_string();
+            if let Some(size) = msg.file_size {
+                meta.push_str(&format!(" · {}", crate::chat::format_file_size(size)));
+            }
+            if local.is_some() {
+                meta.push_str(" · ✓ Đã có trên máy");
+            }
+            ui.label(RichText::new(meta).size(12.0).color(text_col.linear_multiply(0.7)));
+        });
+    });
+    ui.add_space(8.0);
+    let url = url?;
+    let mut action = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let open = |open_after: bool| BubbleAction::OpenFolder { url: url.to_string(), name: name.to_string(), open_after };
+        if super::modals::settings_btn_primary(ui, "Mở thư mục", pal).clicked() {
+            action = Some(open(true));
+        }
+        if local.is_none() && super::modals::settings_btn_secondary(ui, "Lưu về máy", pal).clicked() {
+            action = Some(open(false));
+        }
+    });
     ui.add_space(4.0);
     action
 }
@@ -5693,6 +5809,7 @@ pub(super) fn render_chat_bubble(
             + 4.0
     })
     .max(anti_recall_min_w)
+    .max(if msg.urgency != 0 { 96.0 } else { 0.0 })
     .max(quote_w)
     .min(max_text_width);
 
@@ -5765,6 +5882,7 @@ pub(super) fn render_chat_bubble(
                         ui.set_min_width(content_width);
                         ui.set_max_width(content_width);
                         ui.with_layout(Layout::top_down(Align::Min), |ui| {
+                            render_urgency_badge(ui, msg.urgency, pal);
                             quote_action = render_quote_block_with_media(
                                 ui,
                                 msg,
@@ -6018,6 +6136,7 @@ pub(super) fn render_chat_bubble(
                                 }
                                 ui.add_space(2.0);
                             }
+                            render_urgency_badge(ui, msg.urgency, pal);
                             quote_action = render_quote_block_with_media(
                                 ui,
                                 msg,
@@ -6153,6 +6272,12 @@ pub(super) enum BubbleAction {
     TogglePin,
     ToggleStar,
     ScheduleReminder,
+    /// "Giao việc" from this message.
+    AssignTask,
+    /// Transcribe a voice message.
+    VoiceToText { url: String, msg_id: String },
+    /// Download and unpack a received folder.
+    OpenFolder { url: String, name: String, open_after: bool },
     /// Mở editor sửa tin (chỉ text của mình, trong 15 phút).
     EditMessage,
     /// Mở modal lịch sử các bản cũ của tin đã sửa.
@@ -6324,7 +6449,7 @@ fn compute_context_menu_metrics(msg: &ChatMessage, now_ms: i64) -> ContextMenuMe
     }
     rows += 2;
     if !vanished {
-        rows += 2;
+        rows += 3;
     }
     if !vanished && is_zalo_photo_message(msg) && photo_primary_url(msg).is_some() {
         rows += 2;
@@ -6757,6 +6882,13 @@ pub(super) fn bubble_context_menu(
                             .clicked()
                     {
                         action = Some(BubbleAction::RemindMessage);
+                        close_menu = true;
+                    }
+
+                    if !vanished
+                        && menu_item(ui, lucide::CLIPBOARD_LIST, "Giao việc", pal.text_primary).clicked()
+                    {
+                        action = Some(BubbleAction::AssignTask);
                         close_menu = true;
                     }
 

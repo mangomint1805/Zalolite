@@ -2264,6 +2264,8 @@ impl MessageStore {
                 let mut oa_card: Option<crate::chat::OaRichCard> = None;
                 let mut media_group: Option<crate::chat::MediaGroupLayout> = None;
                 let mut media_size: Option<[u32; 2]> = None;
+                let mut urgency = 0u8;
+                let mut is_folder = false;
                 if !sm.raw_json.is_empty() {
                     // Expiry tombstone (`{"vanished":true}`): authoritative —
                     // keep the tombstone text, restore NO metadata, and never
@@ -2419,6 +2421,8 @@ impl MessageStore {
                         media_size = val
                             .get("media_size")
                             .and_then(|v| serde_json::from_value(v.clone()).ok());
+                        urgency = val.get("urgency").and_then(serde_json::Value::as_u64).unwrap_or(0) as u8;
+                        is_folder = val.get("is_folder").and_then(serde_json::Value::as_bool).unwrap_or(false);
                     }
                 }
                 let is_video_url = link_url.as_deref().is_some_and(|u| {
@@ -2505,6 +2509,8 @@ impl MessageStore {
                     media_size,
                     rich_text,
                     file_size,
+                    urgency,
+                    is_folder,
 
                     ..Default::default()
                 };
@@ -2610,6 +2616,10 @@ impl MessageStore {
                     if existing.media_size.is_none() {
                         existing.media_size = cm.media_size;
                     }
+                    if existing.urgency == 0 {
+                        existing.urgency = cm.urgency;
+                    }
+                    existing.is_folder |= cm.is_folder;
                 } else {
                     t.messages.push(cm);
                     loaded_count += 1;
@@ -2707,6 +2717,12 @@ impl From<&ChatMessage> for StoredMessage {
         }
         if let Some(size) = &m.media_size {
             meta.insert("media_size".into(), serde_json::json!(size));
+        }
+        if m.urgency != 0 {
+            meta.insert("urgency".into(), serde_json::json!(m.urgency));
+        }
+        if m.is_folder {
+            meta.insert("is_folder".into(), serde_json::json!(true));
         }
         let raw_json = if meta.is_empty() || crate::chat::is_vanished_message(m) {
             String::new()

@@ -30,6 +30,8 @@ mod contact_lists;
 mod message_select;
 mod people_dialogs;
 mod people_search;
+mod popout;
+mod work_dialogs;
 mod modals;
 mod poll_card;
 mod reactions_dialog;
@@ -773,6 +775,7 @@ pub enum GuiEvent {
     #[cfg(windows)]
     SettingsFlushed,
     MessageSent {
+        urgency: u8,
         client_message_id: String,
         thread_id: String,
         text: String,
@@ -842,6 +845,7 @@ pub enum GuiEvent {
         is_oa: bool,
     },
     QuoteSent {
+        urgency: u8,
         client_message_id: String,
         thread_id: String,
         text: String,
@@ -886,6 +890,8 @@ pub enum GuiEvent {
         duration_sec: i64,
         started_at_sec: i64,
     },
+    /// Progress and result of `WorkerCmd::Broadcast`.
+    Broadcast(work_dialogs::BroadcastEvent),
     ForwardFinished {
         target_name: String,
         error: Option<String>,
@@ -2198,6 +2204,16 @@ pub struct ZaloGuiApp {
     checking_friend_status: HashSet<String>,
     group_members_map: HashMap<String, Vec<crate::chat::SidebarMember>>,
     group_admin_ui: group_admin::GroupAdminUi,
+    /// Tasks, quick messages, group permissions, "send to many".
+    work: work_dialogs::WorkState,
+    /// Mark for the next message (`chat::URGENCY_*`), 0 for none.
+    composer_urgency: u8,
+    /// Chats open in their own window.
+    popouts: Vec<popout::ChatPopout>,
+    /// The chat window being drawn right now is one of [`Self::popouts`].
+    popout_active: bool,
+    /// Chat window that had the keyboard last; `None` when it is the main window.
+    popout_focus: Option<String>,
     /// Account labels ("Phân loại") synced from Zalo; `None` until first load.
     conv_labels: Option<crate::chat::ConvLabels>,
     /// Show only conversations with this label ("Phân loại" filter).
@@ -2697,6 +2713,11 @@ impl ZaloGuiApp {
             checking_friend_status: HashSet::new(),
             group_members_map: HashMap::new(),
             group_admin_ui: group_admin::GroupAdminUi::Closed,
+            work: work_dialogs::WorkState::default(),
+            composer_urgency: 0,
+            popouts: Vec::new(),
+            popout_active: false,
+            popout_focus: None,
             conv_labels: None,
             label_filter: None,
             group_links: HashMap::new(),
@@ -3777,6 +3798,7 @@ impl ZaloGuiApp {
                                     .map(|t| t.is_group)
                                     .unwrap_or(false);
                                 let _ = wtx.send(WorkerCmd::SendMessage {
+                                    urgency: 0,
                                     to_id: o.thread_id.clone(),
                                     text: o.text.clone(),
                                     is_group,
@@ -4022,6 +4044,7 @@ impl ZaloGuiApp {
         crate::account_manager::set_active_uin("");
         self.background_unread.clear();
         self.threads.clear();
+        self.reset_chat_windows();
         self.unread_counts.clear();
         self.reaction_unread_counts.clear();
         self.notified_msg_ids.clear();
@@ -4369,6 +4392,7 @@ impl ZaloGuiApp {
                         self.member_index_started = None;
                         self.member_index_last = None;
                         self.threads.clear();
+                        self.reset_chat_windows();
                         self.unread_counts.clear();
                         self.reaction_unread_counts.clear();
                         self.notified_msg_ids.clear();
@@ -4438,6 +4462,8 @@ impl ZaloGuiApp {
                             .map(|t| t.id.clone())
                             .unwrap_or_default();
                         let is_focused = !parked && self.effective_window_focused(ctx);
+                        // The chat window on screen counts as being read, like the main one.
+                        let seen_tid = self.popout_focus.clone().filter(|_| !self.app_locked).unwrap_or_default();
                         let mask_notifications = self.should_mask_notifications();
                         let mut new_incoming_alert = false;
                         let mut unread_changed = false;
@@ -4550,7 +4576,7 @@ impl ZaloGuiApp {
                                         if self.notified_msg_ids.len() > 8192 {
                                             self.notified_msg_ids.clear();
                                         }
-                                        if existing.id == active_tid && is_focused {
+                                        if (existing.id == active_tid && is_focused) || existing.id == seen_tid {
                                             for (mid, _, _) in &fresh_unread_ids {
                                                 self.notified_msg_ids.insert(mid.clone());
                                             }
@@ -4763,7 +4789,7 @@ impl ZaloGuiApp {
                                     .map(|m| (m.id.clone(), m.sender.clone(), m.text.clone()))
                                     .collect();
                                 let inc_cnt = unseen_items.len();
-                                if inc_cnt > 0 && (nt.id != active_tid || !is_focused) {
+                                if inc_cnt > 0 && (nt.id != active_tid || !is_focused) && nt.id != seen_tid {
                                     unread_changed = true;
                                     *self.unread_counts.entry(nt.id.clone()).or_insert(0) +=
                                         inc_cnt;
@@ -4772,6 +4798,7 @@ impl ZaloGuiApp {
                                     && !is_thread_muted
                                     && inc_cnt > 0
                                     && (nt.id != active_tid || !is_focused)
+                                    && nt.id != seen_tid
                                     && unseen_items.iter().any(|(mid, _, _)| {
                                         nt.messages
                                             .iter()
@@ -4916,6 +4943,7 @@ impl ZaloGuiApp {
                 }
                 GuiEvent::LocalDataWiped => {
                     self.threads.clear();
+                    self.reset_chat_windows();
                     self.unread_counts.clear();
                     self.reaction_unread_counts.clear();
                     self.notified_msg_ids.clear();
@@ -5023,6 +5051,7 @@ impl ZaloGuiApp {
                     }
                 }
                 GuiEvent::MessageSent {
+                    urgency,
                     client_message_id,
                     thread_id,
                     text,
@@ -5046,6 +5075,7 @@ impl ZaloGuiApp {
                                 text,
                                 time: now,
                                 is_outgoing: true,
+                                urgency,
                                 ts: (crate::login::unix_now() * 1000) as i64,
                                 ..Default::default()
                             },
@@ -5114,6 +5144,7 @@ impl ZaloGuiApp {
                     self.status_msg = format!("Đã gửi đính kèm lúc {}", crate::ui::clock());
                 }
                 GuiEvent::QuoteSent {
+                    urgency,
                     client_message_id,
                     thread_id,
                     text,
@@ -5156,6 +5187,7 @@ impl ZaloGuiApp {
                                 text,
                                 time: now,
                                 is_outgoing: true,
+                                urgency,
                                 ts: (crate::login::unix_now() * 1000) as i64,
                                 reply_to_id: Some(quoted.id.clone()),
                                 reply_to_sender: Some(quoted.sender.clone()),
@@ -5637,6 +5669,7 @@ impl ZaloGuiApp {
                         }
                     }
                 }
+                GuiEvent::Broadcast(ev) => self.on_broadcast_event(ev),
                 GuiEvent::ForwardFinished { target_name, error } => match error {
                     None => {
                         self.show_toast(format!("Đã chuyển tiếp tới {target_name}"));
@@ -5653,11 +5686,19 @@ impl ZaloGuiApp {
                     height,
                     image,
                 } => {
-                    self.queue_decoded_image(ctx, path, width, height, image);
+                    self.with_focused_view(|app| app.queue_decoded_image(ctx, path, width, height, image));
                     self.status_msg = format!("Đã chụp ảnh màn hình ({width}×{height} px)");
                 }
                 GuiEvent::AttachmentsPrepared(batch) => {
-                    self.queue_attachments(ctx, batch.items, batch.truncated);
+                    if !batch.errors.is_empty() {
+                        self.show_toast(batch.errors.join(" · "));
+                    }
+                    let nothing_but_errors = batch.items.is_empty() && !batch.errors.is_empty();
+                    self.with_focused_view(|app| {
+                        if !app.take_broadcast_files(&batch.items) && !nothing_but_errors {
+                            app.queue_attachments(ctx, batch.items, batch.truncated);
+                        }
+                    });
                 }
                 GuiEvent::TypingEventsReceived(evs) => {
                     for mut ev in evs {
@@ -6814,6 +6855,7 @@ impl ZaloGuiApp {
                     for o in &outbox {
                         if let Some(wtx) = WORKER_TX.get() {
                             let _ = wtx.send(WorkerCmd::SendMessage {
+                                urgency: 0,
                                 to_id: o.thread_id.clone(),
                                 text: o.text.clone(),
                                 is_group,
@@ -7013,142 +7055,9 @@ impl eframe::App for ZaloGuiApp {
 }
 
 impl ZaloGuiApp {
-    fn update_frame(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        #[cfg(windows)]
-        self.update_windows_close(ctx);
-        if !self.is_parked_in_windows_tray() {
-            self.ensure_windows_frameless_subclass(ctx);
-        }
-
-        #[cfg(not(windows))]
-        {
-            let quit_now = ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Q))
-                || self.take_tray_quit_request();
-            if quit_now {
-                self.allow_quit = true;
-            }
-            let close_requested = ctx.input(|i| i.viewport().close_requested());
-            if close_requested && !self.allow_quit && self.hides_to_tray() {
-                self.try_trigger_lock(ctx);
-                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-                #[cfg(target_os = "macos")]
-                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
-                #[cfg(not(target_os = "macos"))]
-                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
-            } else if quit_now || close_requested {
-                self.allow_quit = true;
-                if let Some(tx) = WORKER_TX.get() {
-                    let _ = tx.send(WorkerCmd::EndCall);
-                }
-                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-            }
-        }
-        #[cfg(target_os = "linux")]
-        if let Some(tray) = self.tray.as_mut() {
-            tray.set_unread(self.unread_counts.values().sum());
-        }
-        if !self.app_locked
-            && self.app_lock_config.enabled
-            && ctx.input(|i| {
-                (i.modifiers.ctrl || (cfg!(target_os = "macos") && i.modifiers.command))
-                    && !i.modifiers.shift
-                    && !i.modifiers.alt
-                    && i.key_pressed(Key::L)
-            })
-        {
-            self.try_trigger_lock(ctx);
-        }
-        if !self.app_locked
-            && ctx.input(|i| {
-                (i.modifiers.ctrl || i.modifiers.command)
-                    && i.modifiers.shift
-                    && i.key_pressed(Key::P)
-            })
-        {
-            self.settings_modal_open = true;
-            self.settings_tab = SettingsTab::Privacy;
-        }
-        if self.settings.theme_mode == "system" {
-            let os_dark = resolve_dark_mode("system", ctx);
-            if os_dark != self.dark_mode {
-                self.dark_mode = os_dark;
-                self.theme_dirty = true;
-            }
-        }
-        let expected_egui_theme = if self.dark_mode {
-            egui::Theme::Dark
-        } else {
-            egui::Theme::Light
-        };
-        if ctx.theme() != expected_egui_theme
-            || ctx.style().visuals.dark_mode != self.dark_mode
-        {
-            self.theme_dirty = true;
-        }
-        if self.theme_dirty {
-            self.refresh_cached_palette();
-            self.cached_palette.apply_to_ctx_with_anim(
-                ctx,
-                self.settings.animations_enabled,
-                self.settings.normalized_animation_speed(),
-            );
-            self.theme_dirty = false;
-        }
-
-        let (now_ui, has_user_input) = ctx.input(|i| {
-            let active = !i.events.is_empty()
-                || i.pointer.any_pressed()
-                || i.pointer.any_released()
-                || i.pointer.delta() != Vec2::ZERO;
-            (i.time, active)
-        });
-        record_activity_if_input(
-            &mut self.app_lock_ui.last_activity_ui_time,
-            now_ui,
-            has_user_input,
-        );
-
-        self.check_events(ctx);
-        let parked = self.is_parked_in_windows_tray();
-        if !parked {
-            self.drain_pending_texture_uploads(ctx);
-        }
-
-        let now_wall = crate::login::unix_now();
-        let wall_delta = now_wall.saturating_sub(self.app_lock_ui.last_frame_wall_unix);
-        let ui_delta = (now_ui - self.app_lock_ui.last_frame_ui_time).max(0.0);
-        self.app_lock_ui.last_frame_wall_unix = now_wall;
-        self.app_lock_ui.last_frame_ui_time = now_ui;
-
-        if !self.app_locked && self.app_lock_config.enabled {
-            let sleep_jumped = self.app_lock_config.lock_on_sleep
-                && wall_delta >= crate::app_lock::SLEEP_JUMP_THRESHOLD_SECS
-                && (wall_delta as f64 - ui_delta) >= 30.0;
-            let idle_expired = crate::app_lock::is_idle_expired(
-                self.app_lock_ui.last_activity_ui_time,
-                now_ui,
-                self.app_lock_config.idle_timeout_secs,
-                is_live_active_call(self.active_call.as_ref()),
-            );
-            if sleep_jumped || idle_expired {
-                self.try_trigger_lock(ctx);
-            }
-        }
-
-        #[cfg(windows)]
-        if parked || self.allow_quit {
-            return;
-        }
-
-        let scr_check = ctx.screen_rect();
-        if scr_check.width() < 64.0 || scr_check.height() < 64.0 {
-            if self.incoming_popup.is_some() && self.settings.enable_notifications {
-                let pal = self.cached_palette.clone();
-                self.render_toast_overlay(ctx, &pal);
-            }
-            return;
-        }
-
+    /// Follow the input method of the window being drawn: composition state, the trailing space
+    /// of macOS Telex commits, and no Enter while picking a CJK candidate.
+    fn track_ime(&mut self, ctx: &egui::Context) {
         self.ime_just_committed = false;
         ctx.input_mut(|i| {
             let mut ime_commit_in_frame = false;
@@ -7272,6 +7181,150 @@ impl ZaloGuiApp {
                 });
             }
         });
+    }
+
+    fn update_frame(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        self.update_windows_close(ctx);
+        if !self.is_parked_in_windows_tray() {
+            self.ensure_windows_frameless_subclass(ctx);
+        }
+
+        #[cfg(not(windows))]
+        {
+            let quit_now = ctx.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Q))
+                || self.take_tray_quit_request();
+            if quit_now {
+                self.allow_quit = true;
+            }
+            let close_requested = ctx.input(|i| i.viewport().close_requested());
+            if close_requested && !self.allow_quit && self.hides_to_tray() {
+                self.try_trigger_lock(ctx);
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                #[cfg(target_os = "macos")]
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                #[cfg(not(target_os = "macos"))]
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            } else if quit_now || close_requested {
+                self.allow_quit = true;
+                if let Some(tx) = WORKER_TX.get() {
+                    let _ = tx.send(WorkerCmd::EndCall);
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(tray) = self.tray.as_mut() {
+            tray.set_unread(self.unread_counts.values().sum());
+        }
+        if !self.app_locked
+            && self.app_lock_config.enabled
+            && ctx.input(|i| {
+                (i.modifiers.ctrl || (cfg!(target_os = "macos") && i.modifiers.command))
+                    && !i.modifiers.shift
+                    && !i.modifiers.alt
+                    && i.key_pressed(Key::L)
+            })
+        {
+            self.try_trigger_lock(ctx);
+        }
+        if !self.app_locked
+            && ctx.input(|i| {
+                (i.modifiers.ctrl || i.modifiers.command)
+                    && i.modifiers.shift
+                    && i.key_pressed(Key::P)
+            })
+        {
+            self.settings_modal_open = true;
+            self.settings_tab = SettingsTab::Privacy;
+        }
+        if self.settings.theme_mode == "system" {
+            let os_dark = resolve_dark_mode("system", ctx);
+            if os_dark != self.dark_mode {
+                self.dark_mode = os_dark;
+                self.theme_dirty = true;
+            }
+        }
+        let expected_egui_theme = if self.dark_mode {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        };
+        if ctx.theme() != expected_egui_theme
+            || ctx.style().visuals.dark_mode != self.dark_mode
+        {
+            self.theme_dirty = true;
+        }
+        if self.theme_dirty {
+            self.refresh_cached_palette();
+            self.cached_palette.apply_to_ctx_with_anim(
+                ctx,
+                self.settings.animations_enabled,
+                self.settings.normalized_animation_speed(),
+            );
+            self.theme_dirty = false;
+        }
+
+        let (now_ui, has_user_input) = ctx.input(|i| {
+            let active = !i.events.is_empty()
+                || i.pointer.any_pressed()
+                || i.pointer.any_released()
+                || i.pointer.delta() != Vec2::ZERO;
+            (i.time, active)
+        });
+        record_activity_if_input(
+            &mut self.app_lock_ui.last_activity_ui_time,
+            now_ui,
+            has_user_input,
+        );
+
+        self.check_events(ctx);
+        let parked = self.is_parked_in_windows_tray();
+        if !parked || !self.popouts.is_empty() {
+            self.drain_pending_texture_uploads(ctx);
+        }
+
+        let now_wall = crate::login::unix_now();
+        let wall_delta = now_wall.saturating_sub(self.app_lock_ui.last_frame_wall_unix);
+        let ui_delta = (now_ui - self.app_lock_ui.last_frame_ui_time).max(0.0);
+        self.app_lock_ui.last_frame_wall_unix = now_wall;
+        self.app_lock_ui.last_frame_ui_time = now_ui;
+
+        if !self.app_locked && self.app_lock_config.enabled {
+            let sleep_jumped = self.app_lock_config.lock_on_sleep
+                && wall_delta >= crate::app_lock::SLEEP_JUMP_THRESHOLD_SECS
+                && (wall_delta as f64 - ui_delta) >= 30.0;
+            let idle_expired = crate::app_lock::is_idle_expired(
+                self.app_lock_ui.last_activity_ui_time,
+                now_ui,
+                self.app_lock_config.idle_timeout_secs,
+                is_live_active_call(self.active_call.as_ref()),
+            );
+            if sleep_jumped || idle_expired {
+                self.try_trigger_lock(ctx);
+            }
+        }
+
+        #[cfg(windows)]
+        if parked || self.allow_quit {
+            // The main window went to the tray; chats in their own window stay.
+            if parked && !self.allow_quit && !self.app_locked && self.is_logged_in && !self.popouts.is_empty() {
+                let pal = self.palette();
+                self.render_popouts(ctx, &pal);
+            }
+            return;
+        }
+
+        let scr_check = ctx.screen_rect();
+        if scr_check.width() < 64.0 || scr_check.height() < 64.0 {
+            if self.incoming_popup.is_some() && self.settings.enable_notifications {
+                let pal = self.cached_palette.clone();
+                self.render_toast_overlay(ctx, &pal);
+            }
+            return;
+        }
+
+        self.track_ime(ctx);
 
         // No timer repaint: the worker owns the poll timer and every GuiTx send wakes the UI.
 
@@ -7336,12 +7389,19 @@ impl ZaloGuiApp {
             #[cfg(windows)]
             self.render_toast_overlay(ctx, &pal);
         } else {
-            self.mark_active_thread_read_if_focused(ctx);
+            let in_window = self
+                .threads
+                .get(self.selected_thread_index)
+                .is_some_and(|t| self.is_popped_out(&t.id));
+            if !in_window {
+                self.mark_active_thread_read_if_focused(ctx);
+            }
             self.maybe_sync_read_state(ctx);
             self.maybe_index_group_members();
             self.poll_pending_contact_card(ctx);
             self.render_app_lock_setup_modal(ctx, &pal);
             self.render_chat_workspace(ctx, &pal);
+            self.render_popouts(ctx, &pal);
         }
 
         // Auto-notification modal for new GitHub Releases (works on both Login & Chat screens)
@@ -8477,6 +8537,7 @@ impl ZaloGuiApp {
         self.user_uin.clear();
         crate::account_manager::set_active_uin("");
         self.threads.clear();
+        self.reset_chat_windows();
         self.selected_thread_index = 0;
         self.clear_pending_texture_uploads();
         self.qr_texture = None;

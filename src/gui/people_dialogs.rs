@@ -97,6 +97,7 @@ pub(crate) struct Pick {
     pub uid: String,
     pub name: String,
     pub avatar: Option<String>,
+    pub is_group: bool,
 }
 
 pub(crate) fn dialog_title(ui: &mut egui::Ui, pal: &ThemePalette, title: &str) {
@@ -167,7 +168,7 @@ impl ZaloGuiApp {
             .iter()
             .filter(|t| !t.is_group && !t.name.contains("Cloud của tôi") && t.presentation.is_oa != Some(true))
             .filter(|t| !t.id.is_empty() && t.id.bytes().all(|b| b.is_ascii_digit()) && t.id != self.user_uin)
-            .map(|t| Pick { uid: t.id.clone(), name: t.name.clone(), avatar: t.avatar.clone() })
+            .map(|t| Pick { uid: t.id.clone(), name: t.name.clone(), avatar: t.avatar.clone(), is_group: false })
             .collect();
         v.sort_by_cached_key(|p| fold_vn_search(&p.name));
         v
@@ -217,7 +218,7 @@ impl ZaloGuiApp {
                         Pos2::new(r.left() + 50.0, r.center().y),
                         16.0,
                         &p.name,
-                        false,
+                        p.is_group,
                         p.avatar.as_deref(),
                         &self.sticker_textures,
                         &mut self.loading_stickers,
@@ -534,7 +535,7 @@ impl ZaloGuiApp {
 }
 
 /// Cancel + confirm row. Returns whether confirm was pressed.
-fn footer(ui: &mut egui::Ui, pal: &ThemePalette, confirm: &str, enabled: bool, keep_open: &mut bool) -> bool {
+pub(crate) fn footer(ui: &mut egui::Ui, pal: &ThemePalette, confirm: &str, enabled: bool, keep_open: &mut bool) -> bool {
     ui.add_space(14.0);
     let mut confirmed = false;
     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

@@ -365,6 +365,51 @@ pub struct ChatMessage {
     /// bảng `message_edits`; RAM chỉ giữ cờ để vẽ nhãn "(đã sửa)".
     #[serde(default)]
     pub edited: bool,
+    /// Zalo's `specialMsgType`: 1 marked important, 2 marked urgent, 0 normal.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub urgency: u8,
+    /// The attachment is a whole folder (`fType` 2, sent as a stored zip).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_folder: bool,
+}
+
+fn is_zero_u8(v: &u8) -> bool {
+    *v == 0
+}
+
+/// `URGENCY_MODE.IMPORTANT`.
+pub const URGENCY_IMPORTANT: u8 = 1;
+/// `URGENCY_MODE.URGENT`: the receiver's phone keeps notifying.
+pub const URGENCY_URGENT: u8 = 2;
+
+/// Important/urgent mark of a wire message. 3 only means "you were mentioned".
+pub fn urgency_from_wire(it: &Value) -> u8 {
+    let raw = it.get("specialMsgType").or_else(|| it.pointer("/message/specialMsgType"));
+    match raw.and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok())) {
+        Some(1) => URGENCY_IMPORTANT,
+        Some(2) => URGENCY_URGENT,
+        _ => 0,
+    }
+}
+
+/// Add Zalo's `metaData.urgency` to an outgoing text or reply.
+fn insert_urgency(body: &mut Value, urgency: u8) {
+    if urgency != 0 {
+        body["metaData"] = json!({ "urgency": urgency });
+    }
+}
+
+/// Whether a file message carries a folder (`params.fType` 2).
+pub fn is_folder_content(content: &Value) -> bool {
+    let params = match content.get("params") {
+        Some(Value::String(p)) => serde_json::from_str::<Value>(p).unwrap_or(Value::Null),
+        Some(v) => v.clone(),
+        None => return false,
+    };
+    params
+        .get("fType")
+        .and_then(|v| v.as_i64().or_else(|| v.as_str()?.trim().parse().ok()))
+        == Some(2)
 }
 
 impl ChatMessage {
@@ -419,8 +464,14 @@ impl ChatMessage {
         if gained_media_size {
             self.media_size = incoming.media_size;
         }
+        let gained_mark = (self.urgency == 0 && incoming.urgency != 0) || (!self.is_folder && incoming.is_folder);
+        if self.urgency == 0 {
+            self.urgency = incoming.urgency;
+        }
+        self.is_folder |= incoming.is_folder;
         self.delivery = self.delivery.merge(incoming.delivery);
         gained_media_group
+            || gained_mark
             || notice_text_changed
             || gained_oa_card
             || gained_media_size
@@ -2508,6 +2559,17 @@ pub(crate) async fn send_message_with_client_id(
     text: &str,
     now: u64,
 ) -> Result<Value> {
+    send_marked_message(s, to_id, text, now, 0).await
+}
+
+/// Send a 1-1 text marked important or urgent (`urgency` 0 sends it plain).
+pub(crate) async fn send_marked_message(
+    s: &Session,
+    to_id: &str,
+    text: &str,
+    now: u64,
+    urgency: u8,
+) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -2521,6 +2583,7 @@ pub(crate) async fn send_message_with_client_id(
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
     }
+    insert_urgency(&mut body, urgency);
     let params = s.encoded_params(&body)?;
 
     let host = if s.domains.chat.contains("-msg-chat.")
@@ -2560,6 +2623,17 @@ pub(crate) async fn send_group_message_with_client_id(
     text: &str,
     now: u64,
 ) -> Result<Value> {
+    send_marked_group_message(s, grid, text, now, 0).await
+}
+
+/// Send a group text marked important or urgent (`urgency` 0 sends it plain).
+pub(crate) async fn send_marked_group_message(
+    s: &Session,
+    grid: &str,
+    text: &str,
+    now: u64,
+    urgency: u8,
+) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
     }
@@ -2578,6 +2652,7 @@ pub(crate) async fn send_group_message_with_client_id(
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
     }
+    insert_urgency(&mut body, urgency);
     let params = s.encoded_params(&body)?;
     let url = format!(
         "{}/api/group/sendmsg?{}",
@@ -2650,6 +2725,7 @@ pub(crate) async fn send_group_message_with_mentions(
     text: &str,
     picks: &[(String, String)],
     now: u64,
+    urgency: u8,
 ) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
@@ -2657,7 +2733,7 @@ pub(crate) async fn send_group_message_with_mentions(
     let (clean_text, text_props_opt) = extract_zalo_rtf_text_properties(text);
     let mentions = build_mention_info(&clean_text, picks);
     if mentions.is_empty() {
-        return send_group_message_with_client_id(s, grid, text, now).await;
+        return send_marked_group_message(s, grid, text, now, urgency).await;
     }
     let clean_grid = grid
         .trim_start_matches("group_")
@@ -2675,6 +2751,7 @@ pub(crate) async fn send_group_message_with_mentions(
     if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
         map.insert("textProperties".into(), json!(tp));
     }
+    insert_urgency(&mut body, urgency);
     let params = s.encoded_params(&body)?;
     let url = format!("{}/api/group/mention?{}", s.domains.group, s.common_params());
     let resp = s.post_form(&url, format!("params={params}")).await?;
@@ -3413,6 +3490,7 @@ pub async fn send_attachment_in_layout(
         "png" | "jpg" | "jpeg" | "webp" | "gif" | "bmp"
     );
     let is_video = matches!(ext.as_str(), "mp4" | "mov" | "mkv" | "webm" | "avi" | "m4v");
+    let folder = crate::folder_send::info_for(file_path);
 
     let file_host = if s.domains.file.is_empty() {
         "https://tt-files-wpa.zaloapp.com"
@@ -3874,9 +3952,10 @@ pub async fn send_attachment_in_layout(
         msg_obj.insert("totalSize".into(), json!(total_size));
         msg_obj.insert("fileName".into(), json!(file_name));
         msg_obj.insert("clientId".into(), client_file_id);
-        msg_obj.insert("fType".into(), json!(if is_video { 2 } else { 1 }));
-        msg_obj.insert("fileCount".into(), json!(0));
-        msg_obj.insert("fdata".into(), json!("{}"));
+        // FILE_FTYPE: 1 file, 2 folder.
+        msg_obj.insert("fType".into(), json!(if folder.is_some() { 2 } else { 1 }));
+        msg_obj.insert("fileCount".into(), json!(folder.map_or(0, |f| f.files)));
+        msg_obj.insert("fdata".into(), json!(folder.map_or_else(|| "{}".to_string(), |f| f.fdata())));
         if is_group {
             msg_obj.insert("grid".into(), json!(clean_target));
         } else {
@@ -3945,13 +4024,30 @@ pub async fn send_attachment_in_layout(
         } else {
             Some(final_url)
         },
-        link_title: Some(format!("{file_name} ({})", format_file_size(total_size))),
+        // The size has its own field (`file_size`).
+        link_title: Some(file_name.clone()),
         link_desc: if caption.trim().is_empty() {
             None
         } else {
             Some(caption.trim().to_string())
         },
         link_src: Some(format!("{kind_label} Zalo")),
+        file_size: Some(total_size),
+        is_folder: folder.is_some(),
+        // What forwarding needs to pass the file on without uploading it again.
+        wire_ref: crate::message_model::WireMessageRef {
+            fields: [(
+                "content".to_string(),
+                json!({ "params": {
+                    "checksum": checksum,
+                    "fileExt": ext,
+                    "fdata": folder.map(|f| f.fdata()),
+                } }),
+            )]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        },
         ..Default::default()
     };
     Ok((send_resp, cm))
@@ -5487,7 +5583,7 @@ pub async fn send_quote_message(
     quoted: &ChatMessage,
     is_group: bool,
 ) -> Result<Value> {
-    send_quote_message_with_client_id(s, to_id, text, quoted, is_group, next_client_message_id())
+    send_quote_message_with_client_id(s, to_id, text, quoted, is_group, next_client_message_id(), 0)
         .await
 }
 
@@ -6291,6 +6387,7 @@ pub(crate) async fn send_quote_message_with_client_id(
     quoted: &ChatMessage,
     is_group: bool,
     now: u64,
+    urgency: u8,
 ) -> Result<Value> {
     if s.login.is_none() {
         anyhow::bail!("chưa đăng nhập");
@@ -6351,6 +6448,7 @@ pub(crate) async fn send_quote_message_with_client_id(
             if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
                 map.insert("textProperties".into(), json!(tp));
             }
+            insert_urgency(&mut body, urgency);
             let params = s.encoded_params(&body)?;
             let url = format!("{}/api/group/quote?{}", s.domains.group, s.common_params());
             let resp = s.post_form(&url, format!("params={params}")).await?;
@@ -6393,6 +6491,7 @@ pub(crate) async fn send_quote_message_with_client_id(
             if let (Some(tp), Some(map)) = (text_props_opt, body.as_object_mut()) {
                 map.insert("textProperties".into(), json!(tp));
             }
+            insert_urgency(&mut body, urgency);
             let params = s.encoded_params(&body)?;
             let url = format!("{host}/api/message/quote?{}", s.common_params());
             let resp = s.post_form(&url, format!("params={params}")).await?;
@@ -6421,9 +6520,9 @@ pub(crate) async fn send_quote_message_with_client_id(
                 &format!("quote failed, sending without reply link: {err}"),
             );
             if is_group {
-                send_group_message_with_client_id(s, to_id, text, now).await
+                send_marked_group_message(s, to_id, text, now, urgency).await
             } else {
-                send_message_with_client_id(s, to_id, text, now).await
+                send_marked_message(s, to_id, text, now, urgency).await
             }
         }
     }
@@ -6513,6 +6612,102 @@ pub fn forward_content_for_message(msg: &ChatMessage) -> String {
     }
 }
 
+/// `đề.docx (1.2 MB)` → `đề.docx`: files sent by older builds carry their size in the title.
+fn without_size_note(title: &str) -> &str {
+    let is_size = |s: &str| {
+        s.strip_suffix(')')
+            .and_then(|s| s.rsplit_once(' '))
+            .is_some_and(|(n, unit)| matches!(unit, "B" | "KB" | "MB") && n.parse::<f64>().is_ok())
+    };
+    match title.rsplit_once(" (") {
+        Some((name, size)) if is_size(size) => name,
+        _ => title,
+    }
+}
+
+/// `(msgType, msgInfo)` that forwards a file, folder, video or voice message as what it is
+/// (`MSGTYPE_FORWARD_FILE` 1, `_VOICE` 3, `_VIDEO` 5), so the receiver gets a real attachment.
+pub fn forward_media_info(msg: &ChatMessage) -> Option<(i64, Value)> {
+    let url = msg.link_url.as_deref().filter(|u| u.starts_with("http"))?;
+    let content = match msg.wire_ref.fields.get("content") {
+        Some(Value::String(t)) => serde_json::from_str(t).unwrap_or(Value::Null),
+        Some(v) => v.clone(),
+        None => Value::Null,
+    };
+    let params = match content.get("params") {
+        Some(Value::String(t)) => serde_json::from_str(t).unwrap_or(Value::Null),
+        Some(v) => v.clone(),
+        None => Value::Null,
+    };
+    let src = msg.link_src.as_deref().unwrap_or_default();
+    if is_zalo_voice_url(url) || src == "Thoại Zalo" {
+        let m4a = pick_str(&params, &["m4a"]).unwrap_or_else(|| url.to_string());
+        return Some((3, json!({ "voiceUrl": url, "m4aUrl": m4a })));
+    }
+    if src == "Video Zalo" {
+        let [w, h] = msg.media_size.unwrap_or([0, 0]);
+        return Some((
+            5,
+            json!({
+                "videoUrl": url,
+                "thumbUrl": msg.link_thumb.clone().unwrap_or_default(),
+                "duration": params.get("duration").cloned().unwrap_or_else(|| json!(1)),
+                "width": w,
+                "height": h,
+                "fileSize": params.get("fileSize").cloned().unwrap_or(Value::Null),
+                "title": msg.link_desc.clone().unwrap_or_default(),
+            }),
+        ));
+    }
+    if src != "Tập tin Zalo" {
+        return None;
+    }
+    let name = resolve_attachment_file_name(msg.link_title.as_deref().map(without_size_note), &msg.text, url);
+    let ext = pick_str(&params, &["fileExt"])
+        .or_else(|| name.rsplit_once('.').map(|(_, e)| e.to_string()))
+        .unwrap_or_default();
+    let mut info = json!({
+        "url": url,
+        "fileName": name,
+        "extension": ext,
+        "size": msg.file_size.unwrap_or(0),
+        "fType": if msg.is_folder { 2 } else { 1 },
+    });
+    if let Some(sum) = pick_str(&params, &["checksum"]).filter(|c| c.len() == 32 && c.bytes().all(|b| b.is_ascii_hexdigit())) {
+        info["checksum"] = json!(sum);
+    }
+    if let Some(fdata) = params.get("fdata").filter(|v| !v.is_null()) {
+        info["fdata"] = fdata.clone();
+    }
+    Some((1, info))
+}
+
+/// Body of `/api/{message,group}/forward`.
+pub(crate) fn forward_body(target_id: &str, is_group: bool, msg_type: i64, info: &Value, client_id: u64, imei: &str) -> Value {
+    let mut body = json!({
+        "ttl": 0,
+        "msgType": msg_type,
+        "clientId": client_id.to_string(),
+        "msgInfo": info.to_string(),
+    });
+    if is_group {
+        body["grid"] = json!(target_id.trim_start_matches("group_").trim_start_matches('g'));
+        body["visibility"] = json!(0);
+    } else {
+        body["toId"] = json!(target_id);
+        body["imei"] = json!(imei);
+    }
+    body
+}
+
+async fn forward_media(s: &Session, target_id: &str, is_group: bool, msg_type: i64, info: &Value, client_id: u64) -> Result<Value> {
+    let params = s.encoded_params(&forward_body(target_id, is_group, msg_type, info, client_id, &s.imei))?;
+    let path = if is_group { "/api/group/forward" } else { "/api/message/forward" };
+    let url = format!("{}{path}?{}", s.domains.file.trim_end_matches('/'), s.common_params());
+    let resp = s.post_form(&url, format!("params={params}")).await?;
+    board_reject_nonzero(s.maybe_decrypt(resp, s.session_key_bytes()).await)
+}
+
 /// Preserve the request client ID for reconciliation with a later server echo.
 pub async fn forward_message_with_client_id(
     s: &Session,
@@ -6539,6 +6734,13 @@ pub async fn forward_message_with_client_id(
     }
     if let Some(uid) = msg.link_url.as_deref().and_then(|u| u.strip_prefix(CONTACT_CARD_SCHEME)) {
         return crate::people_api::send_contact_card(s, target_id, target_is_group, uid, now).await;
+    }
+    if let Some((msg_type, info)) = forward_media_info(msg) {
+        match forward_media(s, target_id, target_is_group, msg_type, &info, now).await {
+            Ok(resp) => return Ok(resp),
+            // Fall through: at least the link reaches the other side.
+            Err(e) => crate::logger::log_error("chat::forward_media", &e.to_string()),
+        }
     }
     // Clean text if message was previously marked as recalled
     let clean_text = if let Some(stripped) = msg.text.strip_prefix("[Đã thu hồi] ") {
@@ -9746,6 +9948,13 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
             content = notice;
         }
     }
+    let is_todo_event = msg_type == "chat.todo";
+    if is_todo_event {
+        let actor = it.get("dName").and_then(Value::as_str).unwrap_or_default();
+        content = raw_content_val
+            .and_then(|c| crate::work_api::todo_notice_text(c, actor))
+            .unwrap_or_else(|| "📋 Có cập nhật về công việc".into());
+    }
 
     if content.is_empty() {
         content = match msg_type.as_str() {
@@ -9989,7 +10198,7 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         }
     }
 
-    let msg_kind = if is_poll_event {
+    let msg_kind = if is_poll_event || is_todo_event {
         crate::message_model::MessageKind::System
     } else if sticker_meta.is_some() {
         crate::message_model::MessageKind::Sticker
@@ -10070,6 +10279,8 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         history_source,
         rich_text: raw_content_val.and_then(zalo_rich_text_from_content),
         file_size: raw_content_val.and_then(file_size_from_content),
+        urgency: urgency_from_wire(it),
+        is_folder: is_file_msg && raw_content_val.is_some_and(is_folder_content),
 
         ..Default::default()
     })

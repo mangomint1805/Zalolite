@@ -299,6 +299,8 @@ impl ZaloGuiApp {
         }
         let left_rail_w = if is_narrow_w { 52.0 } else { 62.0 };
 
+        // A chat window has no navigation rail and no chat list.
+        if !self.popout_active {
         egui::SidePanel::left("left_nav_rail")
             .resizable(false)
             .exact_width(left_rail_w)
@@ -586,6 +588,34 @@ impl ZaloGuiApp {
                         self.trigger_feed_timeline_load();
                     }
 
+                    ui.add_space(6.0);
+
+                    // Navigation Icon 5: Công việc (assigned tasks)
+                    let tasks_open = matches!(
+                        self.group_admin_ui,
+                        super::group_admin::GroupAdminUi::Work(super::work_dialogs::WorkUi::Todos { .. })
+                    );
+                    let (nav5_rect, nav5_resp) = ui.allocate_exact_size(Vec2::new(42.0, 42.0), Sense::click());
+                    if tasks_open {
+                        ui.painter().rect_filled(nav5_rect, Rounding::same(11.0), pal.primary.linear_multiply(0.18));
+                    } else if nav5_resp.hovered() {
+                        ui.painter().rect_filled(nav5_rect, Rounding::same(11.0), pal.bg_hover);
+                    }
+                    draw_lucide_icon(
+                        ui.painter(),
+                        nav5_rect.center(),
+                        lucide::CLIPBOARD_LIST,
+                        20.0,
+                        if tasks_open { pal.primary_hover } else { pal.text_secondary },
+                    );
+                    if nav5_resp
+                        .on_hover_cursor(CursorIcon::PointingHand)
+                        .on_hover_text("Công việc")
+                        .clicked()
+                    {
+                        self.open_todos();
+                    }
+
                     // Push bottom actions to the bottom of the Left Rail
                     let rem_h = (ui.available_height() - 100.0).max(12.0);
                     ui.add_space(rem_h);
@@ -701,6 +731,7 @@ impl ZaloGuiApp {
                     }
                 });
             });
+        }
 
         if self.contacts_view_open {
             self.render_contacts_page(ctx, pal);
@@ -718,6 +749,7 @@ impl ZaloGuiApp {
             self.render_phone_lookup_modal(ctx, pal);
             self.render_settings_modal(ctx, pal);
             self.render_hidden_pin_modal(ctx, pal);
+            self.render_group_admin_dialogs(ctx, pal);
             return;
         }
         if self.feed_modal_open {
@@ -736,6 +768,7 @@ impl ZaloGuiApp {
             self.render_phone_lookup_modal(ctx, pal);
             self.render_settings_modal(ctx, pal);
             self.render_hidden_pin_modal(ctx, pal);
+            self.render_group_admin_dialogs(ctx, pal);
             return;
         }
         // 2. CONVERSATION LIST SIDEBAR (Responsive width, auto-adapts on resize)
@@ -752,6 +785,7 @@ impl ZaloGuiApp {
         } else {
             (screen_w * 0.30).clamp(sidebar_min_w, sidebar_safe_max_w)
         };
+        if !self.popout_active {
         egui::SidePanel::left(sidebar_id)
             .resizable(!sidebar_is_rail)
             .default_width(sidebar_default_w)
@@ -1727,6 +1761,9 @@ impl ZaloGuiApp {
                 let mut clicked_msg_hit: Option<(usize, String)> = None;
                 #[derive(Clone)]
                 enum ThreadCtxAction {
+                    PopOut(String),
+                    GroupSetting(String, String),
+                    AssignTask(String),
                     TogglePin(String, bool, bool),
                     SetLabel(String, Option<String>),
                     ToggleUnread(String, bool, bool),
@@ -2470,6 +2507,14 @@ impl ZaloGuiApp {
                                     pending_ctx_action = Some(ThreadCtxAction::OpenSchedule(i));
                                     ui.close_menu();
                                 }
+                                if context_menu_item(ui, Some(lucide::CLIPBOARD_LIST), "Giao việc", pal, false).clicked() {
+                                    pending_ctx_action = Some(ThreadCtxAction::AssignTask(tid_cl.clone()));
+                                    ui.close_menu();
+                                }
+                                if context_menu_item(ui, Some(lucide::POP_OUT), "Mở cửa sổ riêng", pal, false).clicked() {
+                                    pending_ctx_action = Some(ThreadCtxAction::PopOut(tid_cl.clone()));
+                                    ui.close_menu();
+                                }
 
                                 context_menu_divider(ui, pal);
 
@@ -2493,12 +2538,19 @@ impl ZaloGuiApp {
                                 }
 
                                 if tgroup_cl {
-                                    if context_menu_item(ui, None, "Đổi tên nhóm", pal, false).clicked() {
+                                    if context_menu_item(ui, Some(lucide::PENCIL), "Đổi tên nhóm", pal, false).clicked() {
                                         pending_ctx_action = Some(ThreadCtxAction::GroupDialog(
                                             super::group_admin::GroupAdminUi::Rename {
                                                 group_id: tid_cl.clone(),
                                                 name: tname_cl.clone(),
                                             },
+                                        ));
+                                        ui.close_menu();
+                                    }
+                                    if context_menu_item(ui, Some(lucide::SHIELD), "Quyền trong nhóm", pal, false).clicked() {
+                                        pending_ctx_action = Some(ThreadCtxAction::GroupSetting(
+                                            tid_cl.clone(),
+                                            tname_cl.clone(),
                                         ));
                                         ui.close_menu();
                                     }
@@ -2933,6 +2985,9 @@ impl ZaloGuiApp {
                         ThreadCtxAction::GroupDialog(dlg) => {
                             self.group_admin_ui = dlg;
                         }
+                        ThreadCtxAction::PopOut(tid) => self.open_popout(&tid),
+                        ThreadCtxAction::GroupSetting(tid, tname) => self.open_group_setting(tid, tname),
+                        ThreadCtxAction::AssignTask(tid) => self.open_new_todo(&tid, None),
                         ThreadCtxAction::GroupLink(tid, tname) => {
                             self.open_group_link_dialog(tid, tname);
                         }
@@ -2947,6 +3002,7 @@ impl ZaloGuiApp {
                     }
                 }
             });
+        }
 
         // Extract lightweight metadata for Header, Right Info Drawer, and Central Chat Stream
         let thread_meta = self.threads.get(self.selected_thread_index).map(|t| {
@@ -2983,6 +3039,7 @@ impl ZaloGuiApp {
         let mut member_act: Option<(String, crate::chat::SidebarMember, MemberAct)> = None;
         let mut open_add_members: Option<String> = None;
         let mut open_pending: Option<String> = None;
+        let mut open_setting: Option<String> = None;
         if is_compact_w && self.info_drawer_open && ctx.input(|i| i.key_pressed(Key::Escape)) {
             self.info_drawer_open = false;
         }
@@ -4024,6 +4081,24 @@ impl ZaloGuiApp {
                                                 .clicked()
                                         {
                                             open_pending = Some(d_id.clone());
+                                        }
+                                        ui.add_space(4.0);
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(format!("{}  Quyền trong nhóm", lucide::SHIELD))
+                                                        .size(13.0)
+                                                        .color(pal.text_primary),
+                                                )
+                                                .fill(pal.bg_hover)
+                                                .stroke(Stroke::NONE)
+                                                .rounding(Rounding::same(8.0))
+                                                .min_size(Vec2::new(drawer_w - 36.0, 32.0)),
+                                            )
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            open_setting = Some(d_id.clone());
                                         }
                                     ui.add_space(8.0);
 
@@ -5887,6 +5962,10 @@ impl ZaloGuiApp {
         if let Some(group_id) = open_add_members {
             self.open_people_ui(PeopleUi::AddMembers { group_id, query: String::new(), selected: Default::default() });
         }
+        if let Some(group_id) = open_setting {
+            let name = self.threads.iter().find(|t| t.id == group_id).map(|t| t.name.clone()).unwrap_or_default();
+            self.open_group_setting(group_id, name);
+        }
         if let Some(group_id) = open_pending {
             self.open_pending_members(group_id);
         }
@@ -5940,7 +6019,27 @@ impl ZaloGuiApp {
                 if let Some((thread_id, thread_name, thread_avatar, is_group, _msg_count, thread_vanish)) =
                     thread_meta
                 {
-                    if selected_is_hidden_locked {
+                    if !self.popout_active && self.is_popped_out(&thread_id) {
+                        ui.vertical_centered(|ui| {
+                            ui.add_space((ui.available_height() * 0.38).max(60.0));
+                            let (r, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+                            draw_lucide_icon(ui.painter(), r.center(), lucide::POP_OUT, 30.0, pal.text_muted);
+                            ui.add_space(8.0);
+                            ui.label(
+                                RichText::new("Cuộc trò chuyện này đang mở ở cửa sổ riêng")
+                                    .size(14.0)
+                                    .color(pal.text_secondary),
+                            );
+                            ui.add_space(12.0);
+                            if super::modals::settings_btn_primary(ui, "Hiện cửa sổ đó", pal).clicked() {
+                                self.open_popout(&thread_id);
+                            }
+                            ui.add_space(4.0);
+                            if super::modals::settings_btn_secondary(ui, "Đưa về đây", pal).clicked() {
+                                self.close_popout(&thread_id);
+                            }
+                        });
+                    } else if selected_is_hidden_locked {
                         ui.vertical_centered(|ui| {
                             ui.add_space(110.0);
                             egui::Frame::none()
@@ -6062,7 +6161,9 @@ impl ZaloGuiApp {
                                 // Reserve room for the right-hand action cluster so the name/tag
                                 // block can never be overlapped by the call buttons.
                                 let show_calls = !is_cloud_thread && !is_system_thread && !is_self_thread;
-                                let actions_w = compute_chat_header_actions_width_exact(is_group, header_narrow, show_calls);
+                                let can_pop_out = !self.popout_active && !header_narrow;
+                                let actions_w = compute_chat_header_actions_width_exact(is_group, header_narrow, show_calls)
+                                    + if can_pop_out { 38.0 } else { 0.0 };
                                 let left_info_w =
                                     (ui.available_width() - actions_w).max(24.0);
                                 ui.allocate_ui_with_layout(
@@ -6305,6 +6406,22 @@ impl ZaloGuiApp {
                                         if !is_compact_w {
                                             self.settings.info_drawer_open = self.info_drawer_open;
                                             self.settings.save();
+                                        }
+                                    }
+
+                                    if can_pop_out {
+                                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(btn_sz), Sense::click());
+                                        if resp.hovered() {
+                                            ui.painter().rect_filled(r, Rounding::same(8.0), pal.bg_hover);
+                                        }
+                                        let col = if resp.hovered() { pal.text_primary } else { pal.text_secondary };
+                                        draw_lucide_icon(ui.painter(), r.center(), lucide::POP_OUT, 17.0, col);
+                                        if resp
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("Mở cửa sổ riêng")
+                                            .clicked()
+                                        {
+                                            self.open_popout(&thread_id);
                                         }
                                     }
 
@@ -7276,7 +7393,25 @@ impl ZaloGuiApp {
 
                     // While the @mention popover is open, lock Tab on the composer so egui does not
                     // move focus, and consume Tab before TextEdit inserts `\t` (Zalo PC: type @name, Tab).
-                    let mention_popup_open = !mention_candidates.is_empty();
+                    let quick_open = self.input_message.starts_with('/')
+                        && self.pending_attachments.is_empty()
+                        && !self.input_message.chars().any(char::is_whitespace)
+                        && self.work.quick_dismissed != self.input_message;
+                    if quick_open {
+                        self.ensure_quick_messages();
+                    }
+                    let quick_items: Vec<crate::work_api::QuickMessage> = if quick_open {
+                        super::work_dialogs::quick_matches(
+                            self.work.quick.value.as_deref().unwrap_or_default(),
+                            &self.input_message,
+                        )
+                        .into_iter()
+                        .cloned()
+                        .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    let mention_popup_open = !mention_candidates.is_empty() || !quick_items.is_empty();
                     let mention_tab_pressed = mention_popup_open
                         && ui.memory(|m| m.has_focus(composer_id))
                         && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Tab));
@@ -8420,6 +8555,25 @@ impl ZaloGuiApp {
                                         play_voice_attachment(&url, &file_name, &msg_id, &download_dir);
                                     });
                                 }
+                                BubbleAction::VoiceToText { url, msg_id } => self.start_voice_text(msg_id, url),
+                                BubbleAction::AssignTask => self.open_new_todo(&thread_id, Some(&m)),
+                                BubbleAction::OpenFolder { url, name, open_after } => {
+                                    if let Some(path) = messages::local_file_for(&url).filter(|_| open_after) {
+                                        if let Err(e) = messages::open_external_url(&path) {
+                                            self.show_toast(format!("Không mở được thư mục: {e}"));
+                                        }
+                                    } else {
+                                        self.show_toast(format!("Đang tải thư mục \"{name}\"…"));
+                                        if let Some(tx) = WORKER_TX.get() {
+                                            let _ = tx.send(WorkerCmd::DownloadFolder {
+                                                url,
+                                                name,
+                                                download_dir: self.settings.download_dir.clone(),
+                                                open_after,
+                                            });
+                                        }
+                                    }
+                                }
                                 BubbleAction::Translate => {
                                     // Đã dịch rồi → ẩn bản dịch.
                                     if m.translation.is_some() {
@@ -8830,7 +8984,7 @@ impl ZaloGuiApp {
                         });
                     }
                     if !self.pending_attachments.is_empty() && ui.input(|i| i.key_pressed(Key::Escape)) {
-                        self.pending_attachments.clear();
+                        self.drop_pending_attachments(None);
                     }
                     if !self.pending_attachments.is_empty() {
                         let mut remove_idx: Option<usize> = None;
@@ -8897,8 +9051,11 @@ impl ZaloGuiApp {
                                                         } else {
                                                             pal.bg_hover
                                                         };
+                                                        let is_folder = crate::folder_send::info_for(&att.path).is_some();
                                                         let icon_glyph = if is_vid {
                                                             lucide::FILM
+                                                        } else if is_folder {
+                                                            lucide::FOLDER
                                                         } else {
                                                             lucide::FILE_TEXT
                                                         };
@@ -8917,6 +9074,8 @@ impl ZaloGuiApp {
                                                         );
                                                         let lbl = if is_vid {
                                                             "VIDEO".to_string()
+                                                        } else if is_folder {
+                                                            "T.MỤC".to_string()
                                                         } else {
                                                             att.path
                                                                 .extension()
@@ -8956,9 +9115,9 @@ impl ZaloGuiApp {
                                     });
                             });
                         if clear_all {
-                            self.pending_attachments.clear();
+                            self.drop_pending_attachments(None);
                         } else if let Some(idx) = remove_idx {
-                            self.pending_attachments.remove(idx);
+                            self.drop_pending_attachments(Some(idx));
                         }
                     }
 
@@ -9009,6 +9168,43 @@ impl ZaloGuiApp {
                         if open_sched_mgr {
                             self.schedule_modal_open = true;
                         }
+                    }
+
+                    if self.composer_urgency != 0 {
+                        let (icon, label, col) = messages::urgency_look(self.composer_urgency, pal);
+                        egui::Frame::none()
+                            .fill(pal.bg_elevated)
+                            .inner_margin(Margin::symmetric(14.0, 6.0))
+                            .stroke(Stroke::new(1.0_f32, pal.border))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!("{icon}  {label}"))
+                                            .size(13.0)
+                                            .color(col)
+                                            .family(crate::gui::theme::font_family_semibold()),
+                                    );
+                                    ui.label(
+                                        RichText::new(if self.composer_urgency == crate::chat::URGENCY_URGENT {
+                                            "Người nhận được báo 5 lần trong 10 phút"
+                                        } else {
+                                            "Tin nhắn được đánh dấu nổi bật"
+                                        })
+                                        .size(12.0)
+                                        .color(pal.text_secondary),
+                                    );
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if ui
+                                            .small_button(lucide::X)
+                                            .on_hover_cursor(CursorIcon::PointingHand)
+                                            .on_hover_text("Bỏ đánh dấu")
+                                            .clicked()
+                                        {
+                                            self.composer_urgency = 0;
+                                        }
+                                    });
+                                });
+                            });
                     }
 
                     // 4. Bottom Message Composer Bar — Zalo PC 2-row style (Toolbar strip + Full-width Input & Send)
@@ -9399,7 +9595,14 @@ impl ZaloGuiApp {
                                             pick_mode = Some(super::attachments::PickMode::Files);
                                         }
                                         if ui
-                                            .button(format!("{}  Chọn Thư mục", lucide::FOLDER_OPEN))
+                                            .button(format!("{}  Gửi cả thư mục", lucide::FOLDER_UP))
+                                            .on_hover_text("Người nhận thấy một thư mục, giữ nguyên thư mục con")
+                                            .clicked()
+                                        {
+                                            pick_mode = Some(super::attachments::PickMode::WholeFolder);
+                                        }
+                                        if ui
+                                            .button(format!("{}  Chọn mọi file trong thư mục", lucide::FOLDER_OPEN))
                                             .clicked()
                                         {
                                             pick_mode = Some(super::attachments::PickMode::Folder);
@@ -9522,7 +9725,7 @@ impl ZaloGuiApp {
                                     .threads
                                     .get(self.selected_thread_index)
                                     .map(|t| (t.id.clone(), t.is_group));
-                                let mut tool = |ui: &mut egui::Ui, icon: &str, tip: &str| -> bool {
+                                let tool = |ui: &mut egui::Ui, icon: &str, tip: &str| -> bool {
                                     let (r, resp) =
                                         ui.allocate_exact_size(Vec2::new(30.0, 28.0), Sense::click());
                                     let hot = resp.hovered();
@@ -9549,24 +9752,69 @@ impl ZaloGuiApp {
                                             error: None,
                                         };
                                     }
-                                    if tool(ui, lucide::USER, "Gửi danh thiếp") {
-                                        self.group_admin_ui = super::group_admin::GroupAdminUi::People(PeopleUi::ShareCard {
-                                            thread_id: tid.clone(),
-                                            is_group,
-                                            query: String::new(),
-                                            selected: Default::default(),
-                                        });
+                                    if tool(ui, lucide::CLIPBOARD_LIST, "Giao việc") {
+                                        self.open_new_todo(&tid, None);
                                     }
-                                    if is_group && tool(ui, lucide::CHECK_CHECK, "Tạo bình chọn") {
-                                        self.group_admin_ui = super::group_admin::GroupAdminUi::Poll {
-                                            group_id: tid,
-                                            question: String::new(),
-                                            options: vec![String::new(), String::new()],
-                                            multi: true,
-                                            allow_add: true,
-                                            anonymous: false,
-                                        };
+                                    let marked = self.composer_urgency != 0;
+                                    if tool(ui, if marked { lucide::SIREN } else { lucide::ALERT_CIRCLE }, "Đánh dấu tin: quan trọng → khẩn cấp → bỏ") {
+                                        self.composer_urgency = (self.composer_urgency + 1) % 3;
+                                        self.composer_focus_pending = true;
                                     }
+
+                                    let (more_rect, more_resp) =
+                                        ui.allocate_exact_size(Vec2::new(30.0, 28.0), Sense::click());
+                                    if more_resp.hovered() {
+                                        ui.painter().rect_filled(more_rect, Rounding::same(6.0), pal.bg_hover);
+                                    }
+                                    draw_lucide_icon(
+                                        ui.painter(),
+                                        more_rect.center(),
+                                        lucide::ELLIPSIS,
+                                        16.0,
+                                        if more_resp.hovered() { pal.primary_hover } else { pal.text_secondary },
+                                    );
+                                    let more_id = ui.make_persistent_id("composer_more_menu");
+                                    let more_resp = more_resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Thêm");
+                                    if more_resp.clicked() {
+                                        ui.memory_mut(|m| m.toggle_popup(more_id));
+                                    }
+                                    egui::popup::popup_above_or_below_widget(
+                                        ui,
+                                        more_id,
+                                        &more_resp,
+                                        egui::AboveOrBelow::Above,
+                                        egui::PopupCloseBehavior::CloseOnClick,
+                                        |ui| {
+                                            ui.set_min_width(200.0);
+                                            let item = |ui: &mut egui::Ui, icon: &str, label: &str| {
+                                                context_menu_item(ui, Some(icon), label, pal, false).clicked()
+                                            };
+                                            if item(ui, lucide::CONTACT, "Gửi danh thiếp") {
+                                                self.open_people_ui(PeopleUi::ShareCard {
+                                                    thread_id: tid.clone(),
+                                                    is_group,
+                                                    query: String::new(),
+                                                    selected: Default::default(),
+                                                });
+                                            }
+                                            if is_group && item(ui, lucide::VOTE, "Tạo bình chọn") {
+                                                self.group_admin_ui = super::group_admin::GroupAdminUi::Poll {
+                                                    group_id: tid.clone(),
+                                                    question: String::new(),
+                                                    options: vec![String::new(), String::new()],
+                                                    multi: true,
+                                                    allow_add: true,
+                                                    anonymous: false,
+                                                };
+                                            }
+                                            if item(ui, lucide::ZAP, "Tin nhắn nhanh") {
+                                                self.open_quick_messages();
+                                            }
+                                            if item(ui, lucide::MEGAPHONE, "Gửi tin cho nhiều người") {
+                                                self.open_broadcast();
+                                            }
+                                        },
+                                    );
                                 }
                             });
 
@@ -9841,6 +10089,7 @@ impl ZaloGuiApp {
                                     });
 
                                     let mut chosen_mention = None;
+                                    let mut chosen_quick: Option<crate::work_api::QuickMessage> = None;
                                     if !mention_candidates.is_empty() && response.has_focus() {
                                         let len = mention_candidates.len();
                                         if self.composer_mention_selected >= len {
@@ -9866,6 +10115,19 @@ impl ZaloGuiApp {
                                             {
                                                 chosen_mention = Some((cand.name.clone(), cand.id.clone()));
                                             }
+                                        }
+                                    } else if quick_open && (response.has_focus() || response.lost_focus()) {
+                                        let len = quick_items.len();
+                                        self.work.quick_selected = self.work.quick_selected.min(len.saturating_sub(1));
+                                        if len > 0 && ui.input(|i| i.key_pressed(Key::ArrowUp)) {
+                                            self.work.quick_selected = (self.work.quick_selected + len - 1) % len;
+                                        } else if len > 0 && ui.input(|i| i.key_pressed(Key::ArrowDown)) {
+                                            self.work.quick_selected = (self.work.quick_selected + 1) % len;
+                                        } else if ui.input(|i| i.key_pressed(Key::Escape)) {
+                                            self.work.quick_dismissed = self.input_message.clone();
+                                            response.request_focus();
+                                        } else if mention_tab_pressed || (send_via_enter && !is_ime_busy) {
+                                            chosen_quick = quick_items.get(self.work.quick_selected).cloned();
                                         }
                                     } else if !contextual_stickers.is_empty() && response.has_focus() {
                                         let len = contextual_stickers.len();
@@ -9919,7 +10181,14 @@ impl ZaloGuiApp {
                                         response.request_focus();
                                     }
 
+                                    let picked_quick = chosen_quick.is_some();
+                                    if let Some(q) = chosen_quick {
+                                        self.insert_quick_message(ui.ctx(), composer_id, &q);
+                                        response.request_focus();
+                                    }
+
                                     let enter_pressed = chosen_mention.is_none()
+                                        && !picked_quick
                                         && (response.lost_focus()
                                             || response.has_focus())
                                         && send_via_enter
@@ -9961,6 +10230,9 @@ impl ZaloGuiApp {
                                         self.dismissed_sticker_suggest_for.clear();
                                         self.composer_sticker_selected = None;
                                         response.request_focus();
+                                        if std::mem::take(&mut self.composer_urgency) != 0 {
+                                            self.show_toast("Đánh dấu quan trọng chỉ dùng cho tin chữ, file vẫn gửi bình thường");
+                                        }
                                         if let Some(tx) = WORKER_TX.get() {
                                             let _ = tx.send(WorkerCmd::SendAttachments {
                                                 to_id: thread_id.clone(),
@@ -9983,6 +10255,7 @@ impl ZaloGuiApp {
                                         response.request_focus();
                                         // WaveA3: đang sửa → recall cũ + gửi mới.
                                         // Hết hạn/khác text rỗng → hủy sửa, gửi như thường.
+                                        let urgency = std::mem::take(&mut self.composer_urgency);
                                         let editing = self.editing_message.take();
                                         let quoted = self.replying_to.take();
                                         if let Some(tx) = WORKER_TX.get() {
@@ -10014,6 +10287,7 @@ impl ZaloGuiApp {
                                                     self.show_toast("⏳ Đang lưu sửa đổi… (bên kia thấy thu hồi + tin mới)");
                                                 } else if !text.is_empty() {
                                                     let _ = tx.send(WorkerCmd::SendMessage {
+                                                        urgency,
                                                         to_id: thread_id.clone(),
                                                         text,
                                                         is_group,
@@ -10022,6 +10296,7 @@ impl ZaloGuiApp {
                                                 }
                                             } else if let Some(quoted) = quoted {
                                                 let _ = tx.send(WorkerCmd::SendQuote {
+                                                    urgency,
                                                     to_id: thread_id.clone(),
                                                     text,
                                                     quoted,
@@ -10029,6 +10304,7 @@ impl ZaloGuiApp {
                                                 });
                                             } else {
                                                 let _ = tx.send(WorkerCmd::SendMessage {
+                                                    urgency,
                                                     to_id: thread_id.clone(),
                                                     text,
                                                     is_group,
@@ -10053,7 +10329,20 @@ impl ZaloGuiApp {
 
                     // 4a. Floating Mention Suggestion Popover (`egui::Area`, rendered AFTER composer bar)
                     let mut click_chosen_mention = None;
-                    if !mention_candidates.is_empty() {
+                    // With no match the popup stays away; a bare "/" explains itself.
+                    let quick_show = quick_open
+                        && self.input_message.starts_with('/')
+                        && (!quick_items.is_empty()
+                            || (self.input_message == "/"
+                                && self.work.quick.value.as_ref().is_none_or(Vec::is_empty)));
+                    if quick_show {
+                        if let Some(q) =
+                            self.render_quick_popover(ctx, composer_frame.response.rect, &quick_items, pal)
+                        {
+                            self.insert_quick_message(ctx, composer_id, &q);
+                            self.composer_focus_pending = true;
+                        }
+                    } else if !mention_candidates.is_empty() {
                         if let Some(chosen) = self.render_mention_suggestion_popover(
                             ctx,
                             composer_frame.response.rect,
@@ -10063,7 +10352,10 @@ impl ZaloGuiApp {
                         ) {
                             click_chosen_mention = Some(chosen);
                         }
-                    } else if !contextual_stickers.is_empty() && !self.sticker_picker_open {
+                    } else if !contextual_stickers.is_empty()
+                        && !self.sticker_picker_open
+                        && matches!(self.group_admin_ui, super::group_admin::GroupAdminUi::Closed)
+                    {
                         self.render_contextual_sticker_popover(
                             ctx,
                             composer_frame.response.rect,
@@ -10125,25 +10417,28 @@ impl ZaloGuiApp {
                 }
             });
 
-        self.render_profile_popover(ctx, pal);
-        self.render_wipe_confirm(ctx, pal);
-        self.render_logout_confirm(ctx, pal);
-        self.render_toast_overlay(ctx, pal);
+        // Account-wide dialogs stay in the main window; per-chat ones open where they were asked for.
+        if !self.popout_active {
+            self.render_profile_popover(ctx, pal);
+            self.render_wipe_confirm(ctx, pal);
+            self.render_logout_confirm(ctx, pal);
+            self.render_toast_overlay(ctx, pal);
+            self.render_call_overlay(ctx, pal);
+            self.render_phone_lookup_modal(ctx, pal);
+            self.render_saved_modal(ctx, pal);
+            self.render_folder_modal(ctx, pal);
+            self.render_settings_modal(ctx, pal);
+            self.render_hidden_pin_modal(ctx, pal);
+        }
         self.render_forward_dialog(ctx, pal);
         self.render_mention_profile_sheet(ctx, pal);
         self.render_reactions_dialog(ctx, pal);
-        self.render_call_overlay(ctx, pal);
         self.render_image_viewer_modal(ctx, pal);
         self.render_video_player_modal(ctx, pal);
         self.render_doc_viewer_modal(ctx, pal);
-        self.render_phone_lookup_modal(ctx, pal);
         self.render_schedule_modal(ctx, pal);
-        self.render_saved_modal(ctx, pal);
         self.render_reminder_ui(ctx, pal);
         self.render_edit_history_modal(ctx, pal);
-        self.render_folder_modal(ctx, pal);
-        self.render_settings_modal(ctx, pal);
-        self.render_hidden_pin_modal(ctx, pal);
 
         if let Some((del_idx, del_tid, del_name, del_is_group, del_last_id)) =
             self.pending_delete_thread.clone()

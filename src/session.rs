@@ -130,6 +130,10 @@ pub struct Domains {
     /// kept in-memory as secondary candidates after the verified constant.
     #[serde(skip)]
     pub service_map_candidates: std::collections::BTreeMap<String, Vec<String>>,
+    /// Hosts of services without a slot of their own ([`EXTRA_SERVICES`]). Saved with the
+    /// session because Zalo only hands out the service map at login.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub extra_hosts: std::collections::BTreeMap<String, Vec<String>>,
     /// Candidate hosts read from `session.json` before `heal_from_verified` replaced
     /// the primary slots (#27), kept as tertiary candidates.
     #[serde(skip)]
@@ -190,6 +194,7 @@ impl Default for Domains {
             sticker: default_sticker(),
             ws: default_ws(),
             service_map_candidates: std::collections::BTreeMap::new(),
+            extra_hosts: std::collections::BTreeMap::new(),
             saved_candidates: std::collections::BTreeMap::new(),
             preferred_host: Arc::new(std::sync::Mutex::new(std::collections::BTreeMap::new())),
         };
@@ -221,6 +226,17 @@ fn all_urls(v: &Value) -> Vec<String> {
     } else {
         Vec::new()
     }
+}
+
+/// Services whose hosts are only known from the login response.
+const EXTRA_SERVICES: [&str; 4] = ["group_poll", "boards", "quick_message", "ai_features"];
+
+/// Saved hosts receive the session cookie, so only Zalo's own names are accepted.
+fn is_zalo_host(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|h| {
+        let h = h.split(['/', ':', '?', '#']).next().unwrap_or("");
+        !h.contains('@') && (h.ends_with(".zalo.me") || h.ends_with(".zaloapp.com"))
+    })
 }
 
 fn push_unique_host(out: &mut Vec<String>, candidate: &str) {
@@ -301,11 +317,12 @@ impl Domains {
                 self.conversation = v;
             }
         }
-        // `group_poll` has no dedicated slot: its hosts are only failover candidates.
-        let poll_urls = map.get("group_poll").map(all_urls).unwrap_or_default();
-        if !poll_urls.is_empty() {
-            self.service_map_candidates
-                .insert("group_poll".into(), poll_urls);
+        for key in EXTRA_SERVICES {
+            let mut urls = map.get(key).map(all_urls).unwrap_or_default();
+            urls.retain(|u| is_zalo_host(u));
+            if !urls.is_empty() {
+                self.extra_hosts.insert(key.into(), urls);
+            }
         }
     }
 
@@ -356,6 +373,9 @@ impl Domains {
                 push_unique_host(&mut list, u);
             }
         }
+        for u in self.extra_hosts.get(canonical).into_iter().flatten().filter(|u| is_zalo_host(u)) {
+            push_unique_host(&mut list, u);
+        }
         if let Some(saved) = self.saved_candidates.get(canonical) {
             push_unique_host(&mut list, saved);
         }
@@ -370,6 +390,9 @@ impl Domains {
         // re-notes/44_group_poll.md). A session without that entry tries the group host.
         if canonical == "group_poll" {
             push_unique_host(&mut list, &self.group);
+        }
+        if canonical == "boards" {
+            push_unique_host(&mut list, crate::endpoints::BOARD);
         }
         list
     }

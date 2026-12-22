@@ -187,20 +187,7 @@ pub fn contact_card_body(
     if let Some(qr) = qr {
         info["qrCodeUrl"] = json!(qr);
     }
-    let mut body = json!({
-        "ttl": 0,
-        "msgType": FORWARD_CONTACT,
-        "clientId": client_id.to_string(),
-        "msgInfo": info.to_string(),
-    });
-    if is_group {
-        body["grid"] = json!(target_id.trim_start_matches("group_").trim_start_matches('g'));
-        body["visibility"] = json!(0);
-    } else {
-        body["toId"] = json!(target_id);
-        body["imei"] = json!(imei);
-    }
-    body
+    crate::chat::forward_body(target_id, is_group, FORWARD_CONTACT, &info, client_id, imei)
 }
 
 /// Send someone's contact card to a chat.

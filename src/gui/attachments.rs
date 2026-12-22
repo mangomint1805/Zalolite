@@ -20,6 +20,8 @@ pub enum PickMode {
     Files,
     /// Folder dialog; every visible top-level file inside it is queued.
     Folder,
+    /// Folder dialog; the whole folder goes out as one attachment.
+    WholeFolder,
 }
 
 /// A file ready to be queued, with an optional decoded preview produced off the UI thread.
@@ -42,6 +44,8 @@ pub struct PreparedBatch {
     pub items: Vec<PreparedAttachment>,
     /// Files dropped because the batch exceeded [`MAX_PENDING_ATTACHMENTS`].
     pub truncated: usize,
+    /// Folders that could not be packed, in words for the user.
+    pub errors: Vec<String>,
 }
 
 /// Lowercase extensions sent as photos rather than generic files.
@@ -276,15 +280,38 @@ pub fn prepare_one(path: PathBuf) -> PreparedAttachment {
     PreparedAttachment { path, preview }
 }
 
+/// Replace each folder with its zip (see [`crate::folder_send`]). Blocking.
+pub fn pack_folders(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<String>) {
+    let mut errors = Vec::new();
+    let paths = paths
+        .into_iter()
+        .filter_map(|p| {
+            if !p.is_dir() {
+                return Some(p);
+            }
+            match crate::folder_send::zip_folder(&p) {
+                Ok(zip) => Some(zip),
+                Err(e) => {
+                    crate::logger::log_error("gui::pack_folder", &format!("{}: {e:#}", p.display()));
+                    errors.push(e.to_string());
+                    None
+                }
+            }
+        })
+        .collect();
+    (paths, errors)
+}
+
 /// Resolve paths into a capped batch with previews. Blocking: call from a worker thread.
 pub fn prepare_batch(paths: Vec<PathBuf>) -> PreparedBatch {
+    let (paths, errors) = pack_folders(paths);
     let truncated = paths.len().saturating_sub(MAX_PENDING_ATTACHMENTS);
     let items = paths
         .into_iter()
         .take(MAX_PENDING_ATTACHMENTS)
         .map(prepare_one)
         .collect();
-    PreparedBatch { items, truncated }
+    PreparedBatch { items, truncated, errors }
 }
 
 /// Open the native dialog for `mode`. Returns `None` when the user cancels; a chosen
@@ -293,6 +320,7 @@ pub fn pick_attachments(mode: PickMode) -> Option<Vec<PathBuf>> {
     let picked = match mode {
         PickMode::Images => pick_native_files(true, true),
         PickMode::Files => pick_native_files(false, true),
+        PickMode::WholeFolder => vec![pick_native_folder()?],
         PickMode::Folder => {
             let dir = pick_native_folder()?;
             return Some(list_folder_files(&dir).unwrap_or_else(|e| {
@@ -333,7 +361,7 @@ pub fn read_clipboard_file_list() -> Vec<PathBuf> {
             .map(|o| parse_line_paths(&String::from_utf8_lossy(&o.stdout)))
             .unwrap_or_default()
             .into_iter()
-            .filter(|p| p.is_file())
+            .filter(|p| p.exists())
             .collect()
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -349,7 +377,7 @@ pub fn read_clipboard_file_list() -> Vec<PathBuf> {
                 if out.status.success() {
                     let paths: Vec<PathBuf> = parse_uri_list(&String::from_utf8_lossy(&out.stdout))
                         .into_iter()
-                        .filter(|p| p.is_file())
+                        .filter(|p| p.exists())
                         .collect();
                     if !paths.is_empty() {
                         return paths;

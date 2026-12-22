@@ -1274,6 +1274,7 @@ impl ZaloGuiApp {
                 self.unread_counts.remove(&tid);
                 if let Some(tx) = WORKER_TX.get() {
                     let _ = tx.send(WorkerCmd::SendMessage {
+                        urgency: 0,
                         to_id: tid,
                         text,
                         is_group,
@@ -6713,6 +6714,7 @@ impl ZaloGuiApp {
             self.refresh_scheduled_items();
             if let Some(tx) = WORKER_TX.get() {
                 let _ = tx.send(WorkerCmd::SendMessage {
+                    urgency: 0,
                     to_id: item.thread_id,
                     text: item.text,
                     is_group: item.is_group,
@@ -7763,6 +7765,7 @@ impl ZaloGuiApp {
                                             cam_start_off: false,
                                         });
                                         let _ = tx.send(WorkerCmd::SendMessage {
+                                            urgency: 0,
                                             to_id: call.partner_id.clone(),
                                             text: tpl,
                                             is_group: false,
@@ -10241,6 +10244,7 @@ impl ZaloGuiApp {
                     });
                     if !note_text.is_empty() {
                         let _ = tx.send(WorkerCmd::SendMessage {
+                            urgency: 0,
                             to_id: target_id,
                             text: note_text.clone(),
                             is_group: target_is_group,

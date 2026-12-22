@@ -28,6 +28,7 @@ pub(crate) enum GroupAdminOp {
     Block { uid: String, name: String, blocked: bool },
     Unfriend { uid: String, name: String },
     People(super::people_dialogs::PeopleOp),
+    Work(super::work_dialogs::WorkOp),
 }
 
 /// Run one [`GroupAdminOp`]; `Ok` carries the new group ID or the current invite link.
@@ -66,6 +67,7 @@ pub(crate) async fn run_group_admin_op(
         }
         GroupAdminOp::Unfriend { uid, .. } => crate::chat::remove_friend(s, uid).await.map(|_| None),
         GroupAdminOp::People(op) => super::people_dialogs::run_people_op(s, op).await,
+        GroupAdminOp::Work(op) => super::work_dialogs::run_work_op(s, op).await,
     }
 }
 
@@ -122,6 +124,7 @@ pub(crate) enum GroupAdminUi {
         name: String,
     },
     People(super::people_dialogs::PeopleUi),
+    Work(super::work_dialogs::WorkUi),
 }
 
 /// Invite-link state per group shown in the link dialog.
@@ -194,6 +197,7 @@ impl ZaloGuiApp {
     pub(super) fn on_group_admin_done(&mut self, op: GroupAdminOp, result: Result<Option<String>, String>) {
         match (op, result) {
             (GroupAdminOp::People(op), result) => self.on_people_op_done(op, result),
+            (GroupAdminOp::Work(op), result) => self.on_work_op_done(op, result),
             (GroupAdminOp::Link { group_id, .. }, Ok(link)) => {
                 self.group_links.insert(
                     group_id,
@@ -276,7 +280,7 @@ impl ZaloGuiApp {
                     GroupAdminOp::Kick { .. } => "Xóa thành viên",
                     GroupAdminOp::Disperse { .. } => "Giải tán nhóm",
                     GroupAdminOp::Link { .. } => "Link nhóm",
-                    GroupAdminOp::People(_) => "Thao tác",
+                    GroupAdminOp::People(_) | GroupAdminOp::Work(_) => "Thao tác",
                 };
                 self.show_toast(format!("{what} thất bại: {err}"));
             }
@@ -317,6 +321,7 @@ impl ZaloGuiApp {
         match &mut state {
             GroupAdminUi::Closed => keep_open = false,
             GroupAdminUi::People(people) => keep_open &= self.render_people_dialog(ctx, pal, width, people),
+            GroupAdminUi::Work(work) => keep_open &= self.render_work_dialog(ctx, pal, work),
             GroupAdminUi::Create { name, query, selected } => {
                 let friends = self.pickable_friends();
                 egui::Window::new("Tạo nhóm")

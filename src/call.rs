@@ -1052,6 +1052,7 @@ pub async fn poll_control_events(
     }
     state.update_from_response(data_node);
     crate::chat::dispatch_file_done_controls(data_node);
+    crate::work_api::dispatch_controls(data_node);
     let mute_events = crate::chat::extract_mute_controls(data_node, ts);
     let (typing_events, seen_events) = crate::chat::extract_typing_and_seen_controls(data_node);
     if is_initial_cursor {
@@ -2900,6 +2901,7 @@ impl CallBridge {
                                     reason: last_err_reason.clone(),
                                 });
                                 let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                    urgency: 0,
                                     client_message_id: String::new(),
                                     thread_id: partner_id,
                                     text: if is_video {
@@ -3248,6 +3250,7 @@ impl CallBridge {
                                     let _ = gui_tx_clone
                                         .send(GuiEvent::CallStateChanged("free".into()));
                                     let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                        urgency: 0,
                                         client_message_id: String::new(),
                                         thread_id: partner_id,
                                         text: if was_video {
@@ -3584,6 +3587,7 @@ impl CallBridge {
                                     (false, false) => format!("📞 Cuộc gọi đến ({duration_sec}s)"),
                                 };
                                 let _ = gui_tx.send(GuiEvent::MessageSent {
+                                    urgency: 0,
                                     client_message_id: String::new(),
                                     thread_id: thread_id.clone(),
                                     text: label,
@@ -4235,6 +4239,7 @@ impl CallBridge {
                                     });
                                     if let Some(st) = taken {
                                         let _ = gui_tx.send(GuiEvent::MessageSent {
+                                            urgency: 0,
                                             client_message_id: String::new(),
                                             thread_id: st.thread_id.clone(),
                                             text: if st.is_video {
@@ -4389,6 +4394,7 @@ impl CallBridge {
                                         (false, false, false) => "📞 Cuộc gọi nhỡ".to_string(),
                                     };
                                     let _ = gui_tx.send(GuiEvent::MessageSent {
+                                        urgency: 0,
                                         client_message_id: String::new(),
                                         thread_id: st.thread_id.clone(),
                                         text: label,

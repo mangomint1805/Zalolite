@@ -468,12 +468,15 @@ pub enum WorkerCmd {
         is_group: bool,
         /// `@name` tags picked in the composer as (display name, uid); uid `-1` is @All.
         mentions: Vec<(String, String)>,
+        /// `chat::URGENCY_*`, 0 for a normal message.
+        urgency: u8,
     },
     SendQuote {
         to_id: String,
         text: String,
         quoted: ChatMessage,
         is_group: bool,
+        urgency: u8,
     },
     Forward {
         target_id: String,
@@ -705,6 +708,20 @@ pub enum WorkerCmd {
         label_id: Option<i64>,
     },
     /// Create or manage a group (see `group_admin`).
+    /// Send one message, and optionally files, to several chats: `(id, name, is_group)`.
+    Broadcast {
+        targets: Vec<(String, String, bool)>,
+        text: String,
+        files: Vec<std::path::PathBuf>,
+        original_hd: bool,
+    },
+    /// Unpack a received folder into the download folder.
+    DownloadFolder {
+        url: String,
+        name: String,
+        download_dir: String,
+        open_after: bool,
+    },
     GroupAdmin(super::group_admin::GroupAdminOp),
     LeaveGroup {
         group_id: String,
@@ -1399,6 +1416,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 item.id,
                                             );
                                             let _ = gui_tx_sched.send(GuiEvent::MessageSent {
+                                                urgency: 0,
                                                 client_message_id: client_id.to_string(),
                                                 thread_id: item.thread_id.clone(),
                                                 text: item.text.clone(),
@@ -1640,6 +1658,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                         .unwrap_or(false);
                                                     // Drain outbox qua SendMessage có sẵn.
                                                     let _ = wtx.send(WorkerCmd::SendMessage {
+                                                        urgency: 0,
                                                         to_id: o.thread_id.clone(),
                                                         text: o.text.clone(),
                                                         is_group,
@@ -1756,6 +1775,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 cb.handle_control_event(voip_ev);
                                             }
                                             crate::chat::dispatch_file_done_controls(data_node);
+                                            crate::work_api::dispatch_controls(data_node);
                                             let mute_evs = crate::chat::extract_mute_controls(
                                                 data_node,
                                                 crate::login::unix_now() as i64,
@@ -3390,6 +3410,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                                         if resp_error_code(&resp).is_none() {
                                                                             let msg_id = extract_msg_id(&resp);
                                                                             let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                                                                urgency: 0,
                                                                                 client_message_id: client_id.to_string(),
                                                                                 thread_id: t.id.clone(),
                                                                                 text: reply_text,
@@ -4340,6 +4361,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SendMessage {
+                            urgency,
                             to_id,
                             text,
                             is_group,
@@ -4351,7 +4373,8 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             tokio::spawn(async move {
                                 let s = session_clone.lock().await.clone();
                                 let client_id = crate::chat::next_client_message_id();
-                                if let Some(found_url) = crate::chat::extract_first_url(&text) {
+                                // A link card has no urgency mark, so a marked text is sent as text.
+                                if let Some(found_url) = crate::chat::extract_first_url(&text).filter(|_| urgency == 0) {
                                     let meta = crate::chat::parse_link_metadata(&s, &found_url)
                                         .await
                                         .unwrap_or_else(|_| crate::chat::LinkMetadata {
@@ -4430,16 +4453,17 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 }
 
                                 let res = if is_group && !mentions.is_empty() {
-                                    crate::chat::send_group_message_with_mentions(&s, &to_id, &text, &mentions, client_id).await
+                                    crate::chat::send_group_message_with_mentions(&s, &to_id, &text, &mentions, client_id, urgency).await
                                 } else if is_group {
-                                    crate::chat::send_group_message_with_client_id(&s, &to_id, &text, client_id).await
+                                    crate::chat::send_marked_group_message(&s, &to_id, &text, client_id, urgency).await
                                 } else {
-                                    crate::chat::send_message_with_client_id(&s, &to_id, &text, client_id).await
+                                    crate::chat::send_marked_message(&s, &to_id, &text, client_id, urgency).await
                                 };
                                 match res {
                                     Ok(resp) => {
                                         let msg_id = extract_msg_id(&resp);
                                         let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                            urgency,
                                             client_message_id: client_id.to_string(),
                                             thread_id: to_id,
                                             text,
@@ -4490,6 +4514,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             });
                         }
                         WorkerCmd::SendQuote {
+                            urgency,
                             to_id,
                             text,
                             quoted,
@@ -4502,11 +4527,12 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 let s = session_clone.lock().await.clone();
                                 let client_id = crate::chat::next_client_message_id();
                                 match crate::chat::send_quote_message_with_client_id(
-                                    &s, &to_id, &text, &quoted, is_group, client_id)
+                                    &s, &to_id, &text, &quoted, is_group, client_id, urgency)
                                 .await
                                 {
                                     Ok(resp) => {
                                         let _ = gui_tx_clone.send(GuiEvent::QuoteSent {
+                                            urgency,
                                             client_message_id: client_id.to_string(),
                                             thread_id: to_id,
                                             text,
@@ -4599,6 +4625,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                                 &msg.text
                                             };
                                             let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                                urgency: 0,
                                                 client_message_id: client_id.to_string(),
                                                 thread_id: target_id.clone(),
                                                 text: clean_text.to_string(),
@@ -5515,6 +5542,13 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                             let gui_tx_clone = gui_tx.clone();
                             let ctx_clone = egui_ctx.clone();
                             tokio::spawn(async move {
+                                // A folder dropped straight onto "Gửi nhanh" is still a folder here.
+                                let (paths, errors) = tokio::task::spawn_blocking(move || super::attachments::pack_folders(paths))
+                                    .await
+                                    .unwrap_or_default();
+                                for e in errors {
+                                    let _ = gui_tx_clone.send(GuiEvent::ScriptToast { thread_id: to_id.clone(), message: e });
+                                }
                                 let paths = super::attachments::album_send_order(paths);
                                 let total = paths.len();
                                 // Two or more still photos go out as one album; GIFs, videos
@@ -5577,15 +5611,19 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     .await
                                     {
                                         Ok((_resp, cm)) => {
+                                            // The zip of a folder is temporary, so there is no local copy to open.
+                                            let local_path = (!cm.is_folder).then(|| path.to_string_lossy().into_owned());
+                                            crate::folder_send::discard(&path);
                                             let _ = gui_tx_clone.send(GuiEvent::AttachmentSent {
                                                 thread_id: to_id.clone(),
                                                 msg: cm,
-                                                local_path: Some(path.to_string_lossy().into_owned()),
+                                                local_path,
                                             });
                                         }
                                         Err(e) => {
                                             let err_s = e.to_string();
                                             crate::logger::log_error("gui::send_attachment", &err_s);
+                                            crate::folder_send::discard(&path);
                                             let _ = gui_tx_clone.send(GuiEvent::SendFailed {
                                                 thread_id: to_id.clone(),
                                                 text: item_caption.to_string(),
@@ -5616,6 +5654,7 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                     match res {
                                         Ok(resp) => {
                                             let _ = gui_tx_clone.send(GuiEvent::MessageSent {
+                                                urgency: 0,
                                                 client_message_id: client_id.to_string(),
                                                 thread_id: to_id,
                                                 text: caption,
@@ -6344,6 +6383,51 @@ pub(super) fn spawn_session_worker(session: Session, gui_tx: GuiTx, egui_ctx: eg
                                 ctx_clone.request_repaint();
                             });
                         }
+                        WorkerCmd::Broadcast { targets, text, files, original_hd } => {
+                            tokio::spawn(run_broadcast(
+                                session.clone(),
+                                gui_tx.clone(),
+                                egui_ctx.clone(),
+                                targets,
+                                text,
+                                files,
+                                original_hd,
+                            ));
+                        }
+                        WorkerCmd::DownloadFolder { url, name, download_dir, open_after } => {
+                            let session_clone = session.clone();
+                            let gui_tx_clone = gui_tx.clone();
+                            let ctx_clone = egui_ctx.clone();
+                            tokio::spawn(async move {
+                                let (client, uin) = {
+                                    let s = session_clone.lock().await;
+                                    (
+                                        s.http.clone(),
+                                        s.login.as_ref().map(|l| l.uin.clone()).unwrap_or_default(),
+                                    )
+                                };
+                                let zip_name = format!("{name}.zip");
+                                let res = match download_attachment_with_original_name(
+                                    &client, &url, &zip_name, &download_dir, &uin,
+                                )
+                                .await
+                                {
+                                    Ok((_, path)) => tokio::task::spawn_blocking(move || {
+                                        let zip = std::path::PathBuf::from(&path);
+                                        let parent = zip.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
+                                        let out = crate::folder_send::unpack(&zip, &parent, &name)
+                                            .map_err(|e| format!("{e:#}"))?;
+                                        let _ = std::fs::remove_file(&zip);
+                                        Ok((name, out.to_string_lossy().into_owned()))
+                                    })
+                                    .await
+                                    .unwrap_or_else(|e| Err(e.to_string())),
+                                    Err(e) => Err(e),
+                                };
+                                let _ = gui_tx_clone.send(GuiEvent::FileDownloaded(res, open_after, url));
+                                ctx_clone.request_repaint();
+                            });
+                        }
                         WorkerCmd::SaveMedia { url, file_name } => {
                             let session_clone = session.clone();
                             let gui_tx_clone = gui_tx.clone();
@@ -6946,6 +7030,110 @@ pub(crate) async fn stream_response_to_unique_file(
     }
     writer_res??;
     Ok((final_name, dest_path))
+}
+
+/// Gap between two recipients of "send to many"; a burst gets the account rate-limited.
+const BROADCAST_GAP: Duration = Duration::from_millis(900);
+
+/// Send the same message to each target in turn. Files are uploaded for the first target and
+/// passed on from there for the others.
+async fn run_broadcast(
+    session: std::sync::Arc<tokio::sync::Mutex<Session>>,
+    gui_tx: GuiTx,
+    ctx: egui::Context,
+    targets: Vec<(String, String, bool)>,
+    text: String,
+    files: Vec<std::path::PathBuf>,
+    original_hd: bool,
+) {
+    use super::work_dialogs::BroadcastEvent;
+    let total = targets.len();
+    let mut failed: Vec<String> = Vec::new();
+    let mut uploaded: Vec<Option<ChatMessage>> = vec![None; files.len()];
+    let uin_of = |s: &Session| s.login.as_ref().map(|l| l.uin.clone());
+    let sender = uin_of(&*session.lock().await);
+    for (i, (id, name, is_group)) in targets.into_iter().enumerate() {
+        if i > 0 {
+            tokio::time::sleep(BROADCAST_GAP).await;
+        }
+        let s = session.lock().await.clone();
+        if uin_of(&s) != sender {
+            // Switched accounts halfway: never send the rest from the wrong one.
+            failed.push(name);
+            continue;
+        }
+        let mut ok = true;
+        for (slot, path) in uploaded.iter_mut().zip(&files) {
+            if let Some(cm) = slot.as_ref().filter(|m| crate::chat::forward_media_info(m).is_some()) {
+                let client_id = crate::chat::next_client_message_id();
+                match crate::chat::forward_message_with_client_id(&s, &id, is_group, cm, client_id).await {
+                    Ok(resp) => {
+                        let msg_id = extract_msg_id(&resp);
+                        let msg = ChatMessage {
+                            id: if msg_id.is_empty() { format!("out_{client_id}") } else { msg_id },
+                            client_message_id: client_id.to_string(),
+                            time: crate::ui::clock(),
+                            ts: client_id as i64,
+                            ..cm.clone()
+                        };
+                        let _ = gui_tx.send(GuiEvent::AttachmentSent { thread_id: id.clone(), msg, local_path: None });
+                    }
+                    Err(e) => {
+                        crate::logger::log_error("gui::broadcast", &e.to_string());
+                        ok = false;
+                    }
+                }
+                continue;
+            }
+            match crate::chat::send_attachment_ext(&s, &id, is_group, path, "", original_hd).await {
+                Ok((_, cm)) => {
+                    *slot = Some(cm.clone());
+                    let _ = gui_tx.send(GuiEvent::AttachmentSent {
+                        thread_id: id.clone(),
+                        msg: cm,
+                        local_path: Some(path.to_string_lossy().into_owned()),
+                    });
+                }
+                Err(e) => {
+                    crate::logger::log_error("gui::broadcast", &e.to_string());
+                    ok = false;
+                }
+            }
+            if let Ok(mut p) = crate::chat::UPLOAD_PROGRESS.lock() {
+                *p = None;
+            }
+        }
+        if !text.is_empty() {
+            let client_id = crate::chat::next_client_message_id();
+            let res = if is_group {
+                crate::chat::send_group_message_with_client_id(&s, &id, &text, client_id).await
+            } else {
+                crate::chat::send_message_with_client_id(&s, &id, &text, client_id).await
+            };
+            match res {
+                Ok(resp) => {
+                    let _ = gui_tx.send(GuiEvent::MessageSent {
+                        urgency: 0,
+                        client_message_id: client_id.to_string(),
+                        thread_id: id.clone(),
+                        text: text.clone(),
+                        msg_id: extract_msg_id(&resp),
+                    });
+                }
+                Err(e) => {
+                    crate::logger::log_error("gui::broadcast", &e.to_string());
+                    ok = false;
+                }
+            }
+        }
+        if !ok {
+            failed.push(name);
+        }
+        let _ = gui_tx.send(GuiEvent::Broadcast(BroadcastEvent::Progress { done: i + 1, total }));
+        ctx.request_repaint();
+    }
+    let _ = gui_tx.send(GuiEvent::Broadcast(BroadcastEvent::Finished { total, failed }));
+    ctx.request_repaint();
 }
 
 /// Download a Zalo file attachment (`share.file` / `chat.file` / `/renewMedia`) and save it

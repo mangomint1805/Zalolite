@@ -1167,6 +1167,21 @@ pub mod lucide {
     pub const TRASH_2: &str = "\u{e18e}";
     pub const INFO: &str = "\u{e0f9}";
     pub const DOWNLOAD: &str = "\u{e0b2}";
+    pub const BELL_RING: &str = "\u{e224}";
+    pub const PENCIL: &str = "\u{e1f9}";
+    pub const CLIPBOARD_LIST: &str = "\u{e086}";
+    pub const ALERT_CIRCLE: &str = "\u{e077}";
+    pub const SIREN: &str = "\u{e2ef}";
+    pub const MEGAPHONE: &str = "\u{e235}";
+    pub const ELLIPSIS: &str = "\u{e0b6}";
+    pub const ZAP: &str = "\u{e1b4}";
+    pub const FOLDER: &str = "\u{e0d7}";
+    pub const FOLDER_UP: &str = "\u{e33d}";
+    pub const POP_OUT: &str = "\u{e3af}";
+    pub const TYPE: &str = "\u{e198}";
+    pub const CONTACT: &str = "\u{e09c}";
+    pub const VOTE: &str = "\u{e3ad}";
+    pub const SHIELD: &str = "\u{e158}";
 }
 
 pub(super) fn draw_lucide_icon(

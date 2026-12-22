@@ -17,6 +17,10 @@ pub mod login;
 pub mod media;
 pub mod member_index;
 pub mod people_api;
+/// Tasks, quick messages, group permissions and voice-to-text.
+pub mod work_api;
+/// Whole folders as one attachment, compatible with Zalo PC.
+pub mod folder_send;
 pub mod message_model;
 /// Exact quoted-message references in loaded conversations.
 pub mod message_navigation;
