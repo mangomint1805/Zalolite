@@ -136,7 +136,85 @@ pub fn classify(text: &str) -> Option<NoticeKind> {
     {
         return Some(NoticeKind::Friend);
     }
-    None
+    classify_group_line(t)
+}
+
+/// First words that open a chat sentence, not a display name.
+const CHAT_OPENERS: [&str; 14] = [
+    "dạ", "vâng", "mình", "tôi", "tui", "ai", "nếu", "mọi", "các", "cho", "nhờ", "để", "khi", "sao",
+];
+
+/// Lines worded as in Zalo's own strings, for groups and communities alike:
+/// `"<names> [đã|vừa] <phrase>"` with nothing after the phrase except a full stop.
+fn classify_group_line(t: &str) -> Option<NoticeKind> {
+    const JOIN: &[&str] = &[
+        "tham gia bằng link nhóm",
+        "tham gia bằng link mời",
+        "tham gia bằng link",
+        "tham gia bằng mã QR",
+        "tham gia bằng mã QR nhóm",
+        "tham gia nhóm bằng link",
+        "tham gia nhóm bằng link nhóm",
+        "tham gia nhóm bằng link mời",
+        "tham gia nhóm bằng mã QR",
+        "tham gia nhóm qua link",
+        "tham gia nhóm qua link nhóm",
+        "được bạn thêm vào nhóm",
+    ];
+    const LEAVE: &[&str] = &[
+        "rời nhóm",
+        "được bạn xóa khỏi nhóm",
+        "bị bạn chặn khỏi nhóm này",
+        "bị bạn xóa khỏi nhóm",
+    ];
+    const GROUP: &[&str] = &[
+        "đổi ảnh đại diện nhóm",
+        "trở thành phó nhóm",
+        "trở thành trưởng nhóm",
+        "được bổ nhiệm thành phó nhóm",
+        "được bổ nhiệm thành trưởng nhóm",
+        "không còn là phó nhóm",
+        "cho phép mọi người xem danh sách thành viên",
+        "chỉ cho phép trưởng/phó nhóm xem đầy đủ danh sách thành viên",
+    ];
+    // `"<names> được|bị <name> <tail>"`.
+    const BY_OTHER: &[(&str, &str, NoticeKind)] = &[
+        (" được ", " thêm vào nhóm", NoticeKind::Join),
+        (" được ", " xóa khỏi nhóm", NoticeKind::Leave),
+        (" bị ", " xóa khỏi nhóm", NoticeKind::Leave),
+        (" bị ", " chặn khỏi nhóm này", NoticeKind::Leave),
+    ];
+
+    let line = t.replace("cộng đồng", "nhóm").replace("xoá", "xóa");
+    let line = line.trim_end_matches(['.', ' ']);
+    let named = |name: &str| {
+        let first = name.split_whitespace().next().unwrap_or("").trim_end_matches(',').to_lowercase();
+        name_ok(name) && !CHAT_OPENERS.contains(&first.as_str())
+    };
+    let after_name = |phrase: &&str| {
+        line.strip_suffix(*phrase).and_then(|n| n.strip_suffix(' ')).is_some_and(|n| {
+            named(n.strip_suffix(" đã").or_else(|| n.strip_suffix(" vừa")).unwrap_or(n))
+        })
+    };
+    if JOIN.iter().any(after_name) {
+        return Some(NoticeKind::Join);
+    }
+    if LEAVE.iter().any(after_name) {
+        return Some(NoticeKind::Leave);
+    }
+    if GROUP.iter().any(after_name)
+        || line == "Nhóm đã được nâng cấp lên nhóm" // "… lên cộng đồng"
+        || line == "Ảnh đại diện nhóm đã thay đổi"
+        || line.starts_with("Tên nhóm đã đổi thành ")
+        || line.starts_with("Hình thức tham gia nhóm được thay đổi thành ")
+        || name_before(line, " đổi tên nhóm thành ").is_some_and(named)
+    {
+        return Some(NoticeKind::Group);
+    }
+    BY_OTHER.iter().find_map(|(mid, tail, kind)| {
+        let (names, by) = line.strip_suffix(tail)?.split_once(mid)?;
+        (named(names) && name_ok(by)).then(|| kind.clone())
+    })
 }
 
 #[cfg(test)]
@@ -172,6 +250,34 @@ mod tests {
                 when: "Hôm nay lúc 9:30".into()
             })
         );
+    }
+
+    #[test]
+    fn joins_by_link_and_other_group_lines() {
+        for (t, kind) in [
+            ("thịnh tham gia bằng link nhóm", NoticeKind::Join),
+            ("Vũ Trần Hồng Phúc tham gia bằng link nhóm", NoticeKind::Join),
+            ("Hoang Anh đã tham gia bằng link cộng đồng.", NoticeKind::Join),
+            ("A, B và 3 người nữa được Minto thêm vào nhóm", NoticeKind::Join),
+            ("Lan được bạn thêm vào nhóm", NoticeKind::Join),
+            ("Lan được Minto xóa khỏi nhóm", NoticeKind::Leave),
+            ("Lan bị bạn chặn khỏi cộng đồng này", NoticeKind::Leave),
+            ("Bạn đã trở thành phó nhóm", NoticeKind::Group),
+            ("Lan đã không còn là phó nhóm", NoticeKind::Group),
+            ("Lan đổi tên nhóm thành TOEIC A", NoticeKind::Group),
+            ("Lan đổi ảnh đại diện nhóm", NoticeKind::Group),
+        ] {
+            assert_eq!(classify(t), Some(kind), "{t}");
+        }
+        for t in [
+            "Dạ em tham gia bằng link nhóm",
+            "Mọi người tham gia bằng link nhóm",
+            "Em tham gia bằng link nhóm rồi thầy",
+            "tham gia bằng link nhóm",
+            "Bạn nào chưa vào thì tham gia bằng link nhóm nha",
+        ] {
+            assert_eq!(classify(t), None, "{t}");
+        }
     }
 
     #[test]
