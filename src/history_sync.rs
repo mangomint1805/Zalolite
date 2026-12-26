@@ -2987,6 +2987,17 @@ fn decode_sync_v2_proto_message(
                             format!("[Vị trí] {loc_desc}")
                         };
                     }
+                    let content = serde_json::json!({
+                        "title": att.title,
+                        "description": att.description,
+                        "params": att.params,
+                    });
+                    if let Some(loc) = crate::location::SharedLocation::from_content(&content) {
+                        text = loc.label();
+                        raw_meta.insert("link_url".into(), serde_json::json!(loc.map_url()));
+                        raw_meta.insert("link_src".into(), serde_json::json!(crate::location::LOCATION_SRC));
+                        raw_meta.remove("link_thumb");
+                    }
                 }
                 19 | 25 => {
                     raw_meta.insert("link_src".into(), serde_json::json!("Video Zalo"));

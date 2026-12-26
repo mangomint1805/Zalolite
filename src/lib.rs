@@ -59,6 +59,7 @@ pub mod agent;
 pub mod api_mcp;
 pub mod auth;
 pub mod llm;
+pub mod location;
 /// Fire-and-forget OS desktop banners + notification sound for chat events.
 /// Shared backend for chat/message/reaction banners
 /// (DailyNotifier is intentionally NOT used: its payload is hardcoded generic).

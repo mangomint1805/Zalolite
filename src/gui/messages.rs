@@ -963,6 +963,84 @@ pub(super) fn contact_card_view(msg: &ChatMessage) -> Option<(String, String, Op
     Some((uid, name, avatar))
 }
 
+fn location_card_width(max_text_width: f32) -> f32 {
+    max_text_width.clamp(200.0, 280.0)
+}
+
+/// Shared location: pin, place name, address and a button that opens the map in the browser.
+fn render_location_card(
+    ui: &mut egui::Ui,
+    msg: &ChatMessage,
+    card_text: &str,
+    pal: &ThemePalette,
+    text_col: Color32,
+    meta_col: Color32,
+    max_text_width: f32,
+) {
+    let clean = |s: Option<&str>| s.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    let coords = crate::location::coordinates(msg);
+    let named = clean(msg.link_title.as_deref()).or_else(|| clean(card_text.strip_prefix("[Vị trí]")));
+    let detail = clean(msg.link_desc.as_deref())
+        .filter(|d| Some(d) != named.as_ref())
+        .or_else(|| coords.map(|c| format!("Tọa độ {}", c.replace(',', ", "))));
+    let title = named.unwrap_or_else(|| "Vị trí đã chia sẻ".into());
+    let card_w = location_card_width(max_text_width);
+    let card = egui::Frame::none()
+        .fill(pal.link_text.gamma_multiply(if pal.is_dark { 0.10 } else { 0.06 }))
+        .rounding(Rounding::same(10.0))
+        .inner_margin(Margin::same(10.0))
+        .show(ui, |ui| {
+            ui.set_width(card_w - 20.0);
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::hover());
+                ui.painter().circle_filled(rect.center(), 18.0, pal.link_text.gamma_multiply(0.18));
+                draw_lucide_icon(ui.painter(), rect.center(), lucide::MAP_PIN, 18.0, pal.link_text);
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(title)
+                                .font(FontId::new(14.0, crate::gui::theme::font_family_semibold()))
+                                .color(text_col),
+                        )
+                        .selectable(false)
+                        .wrap(),
+                    );
+                    if let Some(d) = detail {
+                        ui.add(egui::Label::new(RichText::new(d).size(13.0).color(meta_col)).selectable(false).wrap());
+                    }
+                });
+            });
+            ui.add_space(8.0);
+            if coords.is_none() {
+                ui.label(RichText::new("Xem bản đồ trên điện thoại nha").size(12.0).color(meta_col));
+                return;
+            }
+            let (r, b) = ui.allocate_exact_size(Vec2::new(card_w - 20.0, 32.0), Sense::hover());
+            ui.painter().rect_filled(
+                r,
+                Rounding::same(8.0),
+                pal.link_text.gamma_multiply(if b.hovered() { 0.22 } else { 0.12 }),
+            );
+            ui.painter().text(
+                r.center(),
+                egui::Align2::CENTER_CENTER,
+                "Mở bản đồ",
+                FontId::proportional(13.0),
+                pal.link_text,
+            );
+        });
+    let (Some(_), Some(url)) = (coords, msg.link_url.as_deref()) else {
+        return;
+    };
+    let resp = ui
+        .interact(card.response.rect, Id::new(("location_card", &msg.id, msg.ts)), Sense::click())
+        .on_hover_cursor(CursorIcon::PointingHand);
+    if resp.clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+    }
+}
+
 /// Zalo-style business card: round avatar, name, "Danh thiếp Zalo", and a "Xem thông tin"
 /// button. Clicking anywhere opens the person's profile sheet (with Nhắn tin / Gọi).
 #[allow(clippy::too_many_arguments)]
@@ -2731,26 +2809,10 @@ pub(super) fn render_message_body(
     // Compact structured cards for Location, Contact, Poll/Vote, and Album messages.
     let card_text = strip_recall_prefix(trimmed_text);
     if msg.kind == crate::message_model::MessageKind::Location
+        || msg.link_src.as_deref() == Some(crate::location::LOCATION_SRC)
         || card_text.starts_with("[Vị trí]")
     {
-        egui::Frame::none()
-            .fill(pal.bg_elevated)
-            .stroke(Stroke::new(1.0_f32, pal.border))
-            .rounding(Rounding::same(8.0))
-            .inner_margin(Margin::symmetric(10.0, 7.0))
-            .show(ui, |ui| {
-                ui.set_max_width(max_text_width);
-                ui.label(
-                    RichText::new("📍 Vị trí đã chia sẻ")
-                        .size(13.0)
-                        .color(text_col)
-                        .family(crate::gui::theme::font_family_semibold()),
-                );
-                let detail = card_text.strip_prefix("[Vị trí]").unwrap_or(card_text).trim();
-                if !detail.is_empty() {
-                    ui.add(egui::Label::new(RichText::new(detail).size(13.0).color(meta_col)).wrap());
-                }
-            });
+        render_location_card(ui, msg, card_text, pal, text_col, meta_col, max_text_width);
         return None;
     }
     if msg.kind == crate::message_model::MessageKind::Contact
@@ -5626,6 +5688,8 @@ pub(super) fn render_chat_bubble(
         } else {
             photo_w
         }
+    } else if !suppress_cards && !has_sticker && crate::location::coordinates(msg).is_some() {
+        location_card_width(max_text_width)
     } else if is_file_card || has_link_card {
         let att_kind = classify_attachment(msg);
         let is_visual_att = matches!(

@@ -2061,6 +2061,7 @@ pub fn load_threads_cache_for(uin: &str) -> Vec<Thread> {
             if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
                 deduplicate_threads(&mut threads, None);
                 repair_poll_notices(&mut threads);
+                crate::location::repair_cached(&mut threads);
                 return threads;
             }
         }
@@ -2071,6 +2072,7 @@ pub fn load_threads_cache_for(uin: &str) -> Vec<Thread> {
             if let Ok(mut threads) = serde_json::from_str::<Vec<Thread>>(&text) {
                 deduplicate_threads(&mut threads, None);
                 repair_poll_notices(&mut threads);
+                crate::location::repair_cached(&mut threads);
                 return threads;
             }
         }
@@ -9963,7 +9965,7 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
             "chat.voice" | "voice" | "3" => "[Tin nhắn thoại]".to_string(),
             "chat.video" | "video" | "18" => "[Video]".to_string(),
             "chat.file" | "file" | "19" => "[Tập tin]".to_string(),
-            "chat.location" | "location" | "17" | "24" => "[Vị trí]".to_string(),
+            "chat.location" | "chat.location.new" | "location" | "17" | "24" => "[Vị trí]".to_string(),
             "chat.contact" | "contact" | "6" => "[Danh thiếp]".to_string(),
             "chat.undo" | "undo" | "20" | "31" => "[Tin nhắn đã thu hồi]".to_string(),
             "chat.recommended" | "share.file" => "[Chia sẻ]".to_string(),
@@ -10232,7 +10234,10 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         crate::message_model::MessageKind::Text
     };
 
-    Some(ChatMessage {
+    let location = matches!(msg_type.as_str(), "chat.location" | "chat.location.new" | "location")
+        .then(|| raw_content_val.and_then(crate::location::SharedLocation::from_content))
+        .flatten();
+    let mut message = ChatMessage {
         kind: msg_kind,
         id: msg_id,
         client_message_id: parsed_client_id,
@@ -10283,7 +10288,11 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
         is_folder: is_file_msg && raw_content_val.is_some_and(is_folder_content),
 
         ..Default::default()
-    })
+    };
+    if let Some(loc) = location {
+        crate::location::apply(&mut message, loc);
+    }
+    Some(message)
 }
 
 fn extract_reactions(it: &Value) -> Vec<String> {
@@ -13790,6 +13799,16 @@ pub(crate) fn upgrade_contact_card(existing: &mut ChatMessage, incoming: &ChatMe
         existing.link_thumb = incoming.link_thumb.clone().or_else(|| existing.link_thumb.take());
         existing.link_src = incoming.link_src.clone();
     }
+    // Same for locations saved without their coordinates.
+    if crate::location::coordinates(incoming).is_some() && crate::location::coordinates(existing).is_none() {
+        existing.kind = incoming.kind;
+        existing.text = incoming.text.clone();
+        existing.link_url = incoming.link_url.clone();
+        existing.link_title = incoming.link_title.clone();
+        existing.link_desc = incoming.link_desc.clone();
+        existing.link_thumb = None;
+        existing.link_src = incoming.link_src.clone();
+    }
 }
 
 /// Pull `(uid, name, avatar)` out of a `recommened.user` attachment, if `o` is one.
@@ -13907,5 +13926,32 @@ pub async fn join_group_link(s: &Session, link: &str) -> Result<String> {
             let msg = resp.get("error_message").and_then(Value::as_str).unwrap_or("");
             anyhow::bail!("Không vào được nhóm (lỗi {code}) {msg}")
         }
+    }
+}
+
+#[cfg(test)]
+mod location_message_tests {
+    use super::*;
+
+    #[test]
+    fn new_location_type_becomes_a_map_card() {
+        let raw = json!({
+            "msgType": "chat.location.new", "msgId": "123", "cliMsgId": "9", "uidFrom": "42", "idTo": "0",
+            "dName": "An", "ts": "1797963642738",
+            "content": {"title": "", "description": "", "href": "", "thumb": "https://x.zdn.vn/map.jpg", "childnumber": 0,
+                "action": "", "type": "", "params": "{\"latitude\":10.8017,\"longitude\":106.6793}"}
+        });
+        let m = parse_chat_message(&raw).unwrap();
+        assert_eq!(m.kind, crate::message_model::MessageKind::Location);
+        assert_eq!(m.text, "[Vị trí]");
+        assert_eq!(crate::location::coordinates(&m), Some("10.8017,106.6793"));
+
+        // A cached copy from an older build gets its map back.
+        let mut old = m.clone();
+        old.link_url = None;
+        old.link_src = None;
+        let mut threads = vec![Thread { messages: vec![old], ..Default::default() }];
+        crate::location::repair_cached(&mut threads);
+        assert_eq!(crate::location::coordinates(&threads[0].messages[0]), Some("10.8017,106.6793"));
     }
 }

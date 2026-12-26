@@ -47,6 +47,10 @@ pub const FRIEND_BOARD: &str = "https://friendboard-wpa.chat.zalo.me";
 /// Legacy board host (`apiBoardDomain`); kept as a fallback for `/api/board/pin`.
 pub const BOARD: &str = "https://board-wpa.chat.zalo.me";
 
+/// Google Maps search, the page Zalo PC opens for a shared location. Only opened in the
+/// browser when the user clicks; the app itself never requests it.
+pub const MAP_SEARCH: &str = "https://www.google.com/maps/search/?api=1";
+
 /// Look up a service domain by key.
 pub fn service(key: &str) -> Option<&'static str> {
     SERVICE_MAP_V3

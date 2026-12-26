@@ -1178,6 +1178,7 @@ pub mod lucide {
     pub const FOLDER: &str = "\u{e0d7}";
     pub const FOLDER_UP: &str = "\u{e33d}";
     pub const POP_OUT: &str = "\u{e3af}";
+    pub const MAP_PIN: &str = "\u{e111}";
     pub const TYPE: &str = "\u{e198}";
     pub const CONTACT: &str = "\u{e09c}";
     pub const VOTE: &str = "\u{e3ad}";
