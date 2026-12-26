@@ -1,6 +1,6 @@
 [package]
 name = "ctdozlite"
-version = "1.0.42"
+version = "1.0.43"
 edition = "2021"
 authors = ["TIPC1110 <tienichpc1110@gmail.com>", "Đỗ Thành (thanhdo1110) <https://github.com/thanhdo1110>"]
 description = "Lightweight, high-performance native Zalo PC client written in Rust (zero Node.js, zero Electron)"
@@ -54,6 +54,8 @@ rhai = "1"
 [target.'cfg(target_os = "linux")'.dependencies]
 # StatusNotifierItem tray icon (GNOME AppIndicator extension, KDE, XFCE); pure-Rust D-Bus via zbus.
 ksni = "0.3"
+# Pasted images and copied files; same crate egui-winit already uses for text.
+arboard = "3.7"
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Drives the vendored IME translation in tests/ime_commit_integration.rs.

@@ -8978,10 +8978,15 @@ impl ZaloGuiApp {
                     }
                     // 3c. Pending attachment strip (`Ctrl+V` / `Shift+Insert`, drag-and-drop, pickers)
                     if is_clipboard_paste_triggered(ctx) && self.paste_clipboard_attachments(ctx) {
+                        self.last_attachment_paste = Some(std::time::Instant::now());
                         // Swallow the text Paste event so the composer does not also receive a file path.
                         ctx.input_mut(|i| {
                             i.events.retain(|e| !matches!(e, egui::Event::Paste(_)));
                         });
+                    } else if ctx.input(|i| i.focused && textless_paste(i))
+                        && self.last_attachment_paste.is_none_or(|t| t.elapsed().as_secs() >= 1)
+                    {
+                        self.show_toast("Clipboard đang trống hoặc có loại dữ liệu chưa dán được");
                     }
                     if !self.pending_attachments.is_empty() && ui.input(|i| i.key_pressed(Key::Escape)) {
                         self.drop_pending_attachments(None);

@@ -2166,6 +2166,8 @@ pub struct ZaloGuiApp {
     /// Read receipts: thread id -> uid -> newest message id that user has seen.
     seen_points: HashMap<String, HashMap<String, String>>,
     composer_focus_pending: bool,
+    /// When Ctrl+V last attached something, to tell a real failure from a repeated key event.
+    last_attachment_paste: Option<std::time::Instant>,
     /// Composer attachment queue (paste, drop, pickers, screenshots), capped at
     /// [`attachments::MAX_PENDING_ATTACHMENTS`].
     pending_attachments: Vec<attachments::PendingAttachment>,
@@ -2685,6 +2687,7 @@ impl ZaloGuiApp {
             composer_mention_picks: Vec::new(),
             seen_points: HashMap::new(),
             composer_focus_pending: false,
+            last_attachment_paste: None,
             pending_attachments: Vec::new(),
             unread_counts: HashMap::new(),
             read_sync_started: None,

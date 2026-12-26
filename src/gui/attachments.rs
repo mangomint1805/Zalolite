@@ -341,7 +341,10 @@ pub fn pick_single_file() -> Option<PathBuf> {
 pub fn read_clipboard_file_list() -> Vec<PathBuf> {
     #[cfg(target_os = "windows")]
     {
-        win::clipboard_hdrop_paths()
+        // A dead path (screenshot tools list temp files) must not hide the bitmap next to it.
+        let mut files = win::clipboard_hdrop_paths();
+        files.retain(|p| p.exists());
+        files
     }
     #[cfg(target_os = "macos")]
     {
@@ -366,6 +369,13 @@ pub fn read_clipboard_file_list() -> Vec<PathBuf> {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
+        #[cfg(target_os = "linux")]
+        if let Ok(files) = arboard::Clipboard::new().and_then(|mut c| c.get().file_list()) {
+            let files: Vec<PathBuf> = files.into_iter().filter(|p| p.exists()).collect();
+            if !files.is_empty() {
+                return files;
+            }
+        }
         for (prog, args) in [
             ("wl-paste", &["--no-newline", "--type", "text/uri-list"][..]),
             (
@@ -739,13 +749,14 @@ pub(super) mod win {
         }
     }
 
-    /// Open the Windows clipboard without sleeping on the UI thread.
+    /// Open the Windows clipboard. Clipboard history and screenshot tools hold it for a few
+    /// milliseconds after a copy, so wait for them, 100 ms at most.
     pub(in crate::gui) unsafe fn try_open_clipboard() -> bool {
-        for _ in 0..32 {
+        for _ in 0..20 {
             if OpenClipboard(std::ptr::null_mut()) != 0 {
                 return true;
             }
-            std::thread::yield_now();
+            std::thread::sleep(std::time::Duration::from_millis(5));
         }
         false
     }

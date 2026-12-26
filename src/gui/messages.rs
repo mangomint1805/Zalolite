@@ -676,6 +676,11 @@ pub(crate) fn egui_paste_event_triggered(i: &egui::InputState) -> bool {
     })
 }
 
+/// The paste shortcut was pressed but the clipboard held no text for the composer.
+pub(super) fn textless_paste(i: &egui::InputState) -> bool {
+    egui_paste_event_triggered(i) && !i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)))
+}
+
 /// Detect `Ctrl+V` or `Shift+Insert` reliably on Windows even when `egui-winit` swallows `Key::V`
 /// because the system clipboard contains an image instead of UTF-8 text, while deduplicating
 /// cross-frame `GetAsyncKeyState` + `egui` paste triggers (#220).
@@ -683,11 +688,9 @@ pub(super) fn is_clipboard_paste_triggered(ctx: &egui::Context) -> bool {
     let (focused, now_secs, egui_paste) =
         ctx.input(|i| (i.focused, i.time, egui_paste_event_triggered(i)));
 
-    static PASTE_GATE: std::sync::Mutex<ClipboardPasteGate> =
-        std::sync::Mutex::new(ClipboardPasteGate {
-            was_win32_down: false,
-            last_trigger_secs: None,
-        });
+    // One gate per window: an unfocused chat window must not reset the focused one.
+    static PASTE_GATES: std::sync::Mutex<Vec<(egui::ViewportId, ClipboardPasteGate)>> =
+        std::sync::Mutex::new(Vec::new());
 
     #[cfg(target_os = "windows")]
     let win32_down = if !focused {
@@ -713,10 +716,15 @@ pub(super) fn is_clipboard_paste_triggered(ctx: &egui::Context) -> bool {
     #[cfg(not(target_os = "windows"))]
     let win32_down: Option<bool> = None;
 
-    match PASTE_GATE.lock() {
-        Ok(mut gate) => gate.poll(focused, now_secs, egui_paste, win32_down),
-        Err(_) => egui_paste,
-    }
+    let Ok(mut gates) = PASTE_GATES.lock() else {
+        return egui_paste;
+    };
+    let window = ctx.viewport_id();
+    let at = gates.iter().position(|(id, _)| *id == window).unwrap_or_else(|| {
+        gates.push((window, ClipboardPasteGate::default()));
+        gates.len() - 1
+    });
+    gates[at].1.poll(focused, now_secs, egui_paste, win32_down)
 }
 
 pub(super) fn finalize_clipboard_rgba_image(
@@ -875,6 +883,16 @@ pub(super) fn read_clipboard_image_to_png(
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
+        // Read it ourselves first: xclip / wl-paste are only recommended packages and are
+        // often missing, which used to make Ctrl+V silently do nothing.
+        #[cfg(target_os = "linux")]
+        if let Ok(img) = arboard::Clipboard::new().and_then(|mut c| c.get_image()) {
+            if let Some(rgba) =
+                image::RgbaImage::from_raw(img.width as u32, img.height as u32, img.bytes.into_owned())
+            {
+                return finalize_clipboard_rgba_image(rgba);
+            }
+        }
         // Wayland (`wl-paste --type image/png`) or X11 (`xclip -selection clipboard -t image/png -o`)
         for (prog, args) in [
             ("wl-paste", &["--no-newline", "--type", "image/png"][..]),
