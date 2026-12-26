@@ -809,7 +809,7 @@ impl ZaloGuiApp {
             {
                 close_popup = true;
             } else if bubble_mode == super::TrayBubbleMode::Simple {
-                const POPUP_TITLE: &str = "ctdozlite — Tin nhắn mới";
+                const POPUP_TITLE: &str = "Zalolite — Tin nhắn mới";
                 ctx.request_repaint_after(Duration::from_millis(40));
                 let popup_w = 244.0_f32;
                 let popup_h = 44.0_f32;
@@ -919,7 +919,7 @@ impl ZaloGuiApp {
                 }
             } else {
                 const POPUP_DURATION_MS: u64 = 6500;
-                const POPUP_TITLE: &str = "ctdozlite — Tin nhắn mới";
+                const POPUP_TITLE: &str = "Zalolite — Tin nhắn mới";
                 ctx.request_repaint_after(Duration::from_millis(40));
                 let popup_w = 376.0_f32;
                 // Fits header + one-line name + two-line preview + quick reply; the preview is
@@ -933,6 +933,9 @@ impl ZaloGuiApp {
                     .with_always_on_top()
                     .with_taskbar(false)
                     .with_resizable(false)
+                    // Never take the caret from what the user is typing; a click on the
+                    // popup still activates it for the quick reply.
+                    .with_active(false)
                     .with_position(corner_pos)
                     .with_inner_size([popup_w, popup_h]);
 
@@ -990,7 +993,7 @@ impl ZaloGuiApp {
                                     ui.painter().circle_filled(dr.center(), 4.0, pal.primary);
                                 }
                                 ui.label(
-                                    RichText::new("ctdozlite · Tin nhắn mới")
+                                    RichText::new("Zalolite · Tin nhắn mới")
                                         .size(12.0)
                                         .color(pal.text_secondary)
                                         .family(crate::gui::theme::font_family_semibold()),
@@ -6408,7 +6411,7 @@ impl ZaloGuiApp {
                                 ui.add(
                                     egui::Label::new(
                                         RichText::new(
-                                            "⚠ Lưu ý: Hiện tại ứng dụng không sử dụng máy chủ trung gian, nên chức năng hẹn giờ gửi tin nhắn chỉ khả dụng khi đang chạy ctdozlite.",
+                                            "⚠ Lưu ý: Hiện tại ứng dụng không sử dụng máy chủ trung gian, nên chức năng hẹn giờ gửi tin nhắn chỉ khả dụng khi đang chạy Zalolite.",
                                         )
                                         .size(13.0)
                                         .color(warn_fg)

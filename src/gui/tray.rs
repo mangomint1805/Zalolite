@@ -167,7 +167,7 @@ impl ksni::Tray for AppTray {
             .into(),
             ksni::MenuItem::Separator,
             StandardItem {
-                label: "Mở ctdozlite".into(),
+                label: "Mở Zalolite".into(),
                 activate: Box::new(|t: &mut Self| t.show_window()),
                 ..Default::default()
             }

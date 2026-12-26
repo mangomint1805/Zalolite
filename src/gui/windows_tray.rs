@@ -169,7 +169,7 @@ impl Tray {
             let hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 CLASS,
-                w!("ctdozlite"),
+                w!("Zalolite"),
                 WS_POPUP,
                 0,
                 0,
@@ -366,7 +366,7 @@ fn tray_menu(hwnd: HWND, anchor: WPARAM) -> Option<Action> {
         if menu.is_null() {
             return None;
         }
-        let result = if AppendMenuW(menu, MF_STRING, OPEN_COMMAND as usize, w!("Mở ctdozlite")) != 0
+        let result = if AppendMenuW(menu, MF_STRING, OPEN_COMMAND as usize, w!("Mở Zalolite")) != 0
             && AppendMenuW(
                 menu,
                 MF_STRING,
