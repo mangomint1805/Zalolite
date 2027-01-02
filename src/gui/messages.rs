@@ -92,7 +92,9 @@ pub(super) fn extract_call_card_view(msg: &ChatMessage) -> Option<CallCardView> 
             .as_deref()
             .is_some_and(|d| matches!(d.trim(), "Cuộc gọi" | "Cuộc gọi thoại" | "Cuộc gọi video"))
             && (raw.is_empty() || colon_secs.is_some()));
-    let is_call_text = raw == "Cuộc gọi"
+    let is_missed_label = crate::call_log::is_missed_label(raw);
+    let is_call_text = is_missed_label
+        || raw == "Cuộc gọi"
         || raw == "Cuộc gọi thoại"
         || raw == "Cuộc gọi video"
         || raw == "Bạn đã hủy"
@@ -118,6 +120,8 @@ pub(super) fn extract_call_card_view(msg: &ChatMessage) -> Option<CallCardView> 
         || lower.contains("gọi thoại đến")
         || lower.contains("gọi video đến")
         || raw == "Bạn bị nhỡ"
+        // Calls missed inside the app were logged as if we had sent them.
+        || (is_missed_label && is_call_id)
         || (!lower.contains("gọi đi")
             && !lower.contains("gọi thoại đi")
             && !lower.contains("gọi video đi")
@@ -147,6 +151,7 @@ pub(super) fn extract_call_card_view(msg: &ChatMessage) -> Option<CallCardView> 
         None => {
             raw_reason.is_some()
                 || raw.is_empty()
+                || is_missed_label
                 || raw == "Bạn đã hủy"
                 || raw == "Bạn bị nhỡ"
                 || (!msg.is_outgoing && raw == "Cuộc gọi")
@@ -207,7 +212,9 @@ pub(super) fn extract_call_card_view(msg: &ChatMessage) -> Option<CallCardView> 
                     .filter(|r| !r.is_empty())
                     .map(str::to_string)
                     .unwrap_or_else(|| {
-                        if is_incoming {
+                        if is_missed_label {
+                            "Cuộc gọi nhỡ".to_string()
+                        } else if is_incoming {
                             "Bạn đã bỏ lỡ cuộc gọi này".to_string()
                         } else {
                             "Người nhận không nghe máy".to_string()

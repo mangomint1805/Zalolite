@@ -1852,7 +1852,8 @@ fn format_incoming_notification_text(
     } else {
         thread_name.to_string()
     };
-    let preview_raw = text_raw.trim();
+    let call = crate::call_log::summary(text_raw);
+    let preview_raw = call.as_deref().unwrap_or(text_raw).trim();
     let preview_short = if preview_raw.chars().count() > 96 {
         let s: String = preview_raw.chars().take(96).collect();
         format!("{s}…")

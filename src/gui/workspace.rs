@@ -2090,6 +2090,8 @@ impl ZaloGuiApp {
                                     } else {
                                         "Chưa có tin nhắn".to_string()
                                     }
+                                } else if let Some(call) = crate::call_log::summary(&t.preview) {
+                                    call
                                 } else {
                                     let clean_prev = if last_outgoing
                                         && (t.preview.trim() == "[Tin nhắn đã thu hồi]"

@@ -2062,6 +2062,7 @@ pub fn load_threads_cache_for(uin: &str) -> Vec<Thread> {
                 deduplicate_threads(&mut threads, None);
                 repair_poll_notices(&mut threads);
                 crate::location::repair_cached(&mut threads);
+                crate::call_log::repair_cached(&mut threads);
                 return threads;
             }
         }
@@ -2073,6 +2074,7 @@ pub fn load_threads_cache_for(uin: &str) -> Vec<Thread> {
                 deduplicate_threads(&mut threads, None);
                 repair_poll_notices(&mut threads);
                 crate::location::repair_cached(&mut threads);
+                crate::call_log::repair_cached(&mut threads);
                 return threads;
             }
         }
@@ -5758,6 +5760,9 @@ pub(crate) fn quote_preview_text(quoted: &ChatMessage) -> String {
         .unwrap_or(&quoted.text)
         .trim();
 
+    if let Some(call) = crate::call_log::summary(raw_text) {
+        return format!("[{call}]");
+    }
     if quoted.sticker_id.is_some()
         || quoted.kind == crate::message_model::MessageKind::Sticker
         || raw_text == "[Nhãn dán]"
@@ -10237,6 +10242,9 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     let location = matches!(msg_type.as_str(), "chat.location" | "chat.location.new" | "location")
         .then(|| raw_content_val.and_then(crate::location::SharedLocation::from_content))
         .flatten();
+    let call_text = (!is_undo_type)
+        .then(|| raw_content_val.and_then(|c| crate::call_log::text_from_content(c, &content, is_outgoing)))
+        .flatten();
     let mut message = ChatMessage {
         kind: msg_kind,
         id: msg_id,
@@ -10291,6 +10299,9 @@ fn parse_chat_message(it: &Value) -> Option<ChatMessage> {
     };
     if let Some(loc) = location {
         crate::location::apply(&mut message, loc);
+    }
+    if let Some(text) = call_text {
+        crate::call_log::apply(&mut message, text);
     }
     Some(message)
 }
@@ -13809,6 +13820,7 @@ pub(crate) fn upgrade_contact_card(existing: &mut ChatMessage, incoming: &ChatMe
         existing.link_thumb = None;
         existing.link_src = incoming.link_src.clone();
     }
+    crate::call_log::upgrade(existing, incoming);
 }
 
 /// Pull `(uid, name, avatar)` out of a `recommened.user` attachment, if `o` is one.
@@ -13953,5 +13965,34 @@ mod location_message_tests {
         let mut threads = vec![Thread { messages: vec![old], ..Default::default() }];
         crate::location::repair_cached(&mut threads);
         assert_eq!(crate::location::coordinates(&threads[0].messages[0]), Some("10.8017,106.6793"));
+    }
+}
+
+#[cfg(test)]
+mod call_message_tests {
+    use super::*;
+
+    #[test]
+    fn missed_call_keeps_its_details() {
+        let raw = json!({
+            "msgType": "chat.recommended", "msgId": "321", "cliMsgId": "9", "uidFrom": "0", "idTo": "42",
+            "dName": "Minto", "ts": "1782746100000",
+            "content": {"title": "sendBubbleMessage", "description": "Cuộc gọi nhỡ", "href": "", "thumb": "", "childnumber": 0,
+                "action": "recommened.misscall", "type": "", "params": "{\"duration\":0,\"reason\":2,\"calltype\":0,\"isCaller\":1}"}
+        });
+        let m = parse_chat_message(&raw).unwrap();
+        assert!(m.is_outgoing);
+        assert_eq!(m.text, "📞 Cuộc gọi thoại đi (0s) — Người nhận không nghe máy");
+        assert_eq!(m.link_title, None);
+
+        // Saved by an older build: repaired from the cache, or when the server sends it again.
+        let mut old = m.clone();
+        old.text = "Cuộc gọi nhỡ".into();
+        let mut again = old.clone();
+        let mut threads = vec![Thread { messages: vec![old], ..Default::default() }];
+        crate::call_log::repair_cached(&mut threads);
+        assert_eq!(threads[0].messages[0].text, m.text);
+        upgrade_contact_card(&mut again, &m);
+        assert_eq!(again.text, m.text);
     }
 }

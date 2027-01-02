@@ -4390,8 +4390,8 @@ impl CallBridge {
                                         (false, true, false) => {
                                             format!("📞 Cuộc gọi đến ({duration_sec}s)")
                                         }
-                                        (false, false, true) => "📹 Cuộc gọi video nhỡ".to_string(),
-                                        (false, false, false) => "📞 Cuộc gọi nhỡ".to_string(),
+                                        (false, false, true) => "📹 Cuộc gọi video đến (0s) — Bạn bị nhỡ".to_string(),
+                                        (false, false, false) => "📞 Cuộc gọi đến (0s) — Bạn bị nhỡ".to_string(),
                                     };
                                     let _ = gui_tx.send(GuiEvent::MessageSent {
                                         urgency: 0,

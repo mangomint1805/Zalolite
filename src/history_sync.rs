@@ -2575,9 +2575,12 @@ pub(crate) fn format_sync_v2_call_text(
     let action_missed = action.is_some_and(|a| a.contains("misscall"));
     let reason_code = param_u64(&["reason"]);
 
+    let says_missed = crate::call_log::is_missed_label(content);
+
     let is_missed = action_missed
         || matches!(dur_secs, Some(0))
-        || (dur_secs.is_none() && content.trim().is_empty());
+        || (dur_secs.is_none() && content.trim().is_empty())
+        || says_missed;
 
     let icon = if is_video { "📹" } else { "📞" };
     let kind_lbl = if is_video {
@@ -2612,7 +2615,10 @@ pub(crate) fn format_sync_v2_call_text(
                 }
             }
             _ => {
-                if is_caller {
+                if is_caller && says_missed {
+                    // The label is all we have; it does not say who ended the call.
+                    "Cuộc gọi nhỡ"
+                } else if is_caller {
                     "Bạn đã hủy"
                 } else {
                     "Bạn bị nhỡ"

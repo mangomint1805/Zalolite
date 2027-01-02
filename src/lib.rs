@@ -4,6 +4,7 @@ pub mod app_lock;
 pub mod audio;
 pub mod background_accounts;
 pub mod call;
+pub(crate) mod call_log;
 pub mod chat;
 pub mod clock;
 pub mod crypto;
